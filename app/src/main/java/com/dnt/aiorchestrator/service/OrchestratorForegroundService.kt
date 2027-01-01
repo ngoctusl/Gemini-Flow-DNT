@@ -47,7 +47,7 @@ class OrchestratorForegroundService : Service() {
         val status = intent?.getStringExtra(EXTRA_STATUS) ?: "Đang điều phối Đa-AI tự động..."
         val notification = buildNotification(status)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_DATA_SYNC)
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIF_ID, notification)
         }
