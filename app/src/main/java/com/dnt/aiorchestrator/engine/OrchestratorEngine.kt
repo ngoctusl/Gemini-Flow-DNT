@@ -61,7 +61,7 @@ class OrchestratorEngine(
         val cycles = ArrayList<LoopCycleCard>()
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.7)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.8)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -104,7 +104,7 @@ class OrchestratorEngine(
                     val summaryJob = async {
                         val coderCfg = prefs.getSlotConfig(coderSlot)
                         bridge.applyPreferredModelAndMode(coderSlot, coderCfg.geminiModel, coderCfg.webMode)
-                        bridge.sendPromptAndWait(coderSlot, buildAutoSummaryPrompt(), prefs.stableSeconds)
+                        bridge.sendPromptWithRetry(coderSlot, buildAutoSummaryPrompt(), prefs.stableSeconds, prefs.maxRetries)
                     }
                     resetJobs.awaitAll()
                     latestCoderData = summaryJob.await()
@@ -145,7 +145,7 @@ class OrchestratorEngine(
                     specialists = specialists,
                     latestCoderData = latestCoderData
                 )
-                val managerDispatchReply = bridge.sendPromptAndWait(managerSlot, dispatchPrompt, prefs.stableSeconds)
+                val managerDispatchReply = bridge.sendPromptWithRetry(managerSlot, dispatchPrompt, prefs.stableSeconds, prefs.maxRetries)
                 if (cancelled) return
 
                 val parsedDispatch = parseManagerDispatch(managerDispatchReply, specialists, masterGoal, cycle)
@@ -200,7 +200,14 @@ class OrchestratorEngine(
                             async {
                                 listener.onLog("  -> Gửi ${assign.slot.shortLabel} [${assign.domainRole}]")
                                 val styledPrompt = appendSlotStyleDirective(assign.slot, assign.prompt)
-                                val reply = bridge.sendPromptAndWait(assign.slot, styledPrompt, prefs.stableSeconds)
+                                val fileToAttach = if (assign.attachLatestFile) bridge.getLatestCapturedFile() else null
+                                val reply = bridge.sendPromptWithRetry(
+                                    assign.slot,
+                                    styledPrompt,
+                                    prefs.stableSeconds,
+                                    prefs.maxRetries,
+                                    attachFile = fileToAttach
+                                )
                                 Pair(assign, reply)
                             }
                         }.awaitAll()
@@ -221,7 +228,7 @@ class OrchestratorEngine(
                         cycleGoal = parsedDispatch.cycleGoal,
                         specialistResults = specialistResults
                     )
-                    val rawCoderInstruction = bridge.sendPromptAndWait(managerSlot, synthesisPrompt, prefs.stableSeconds)
+                    val rawCoderInstruction = bridge.sendPromptWithRetry(managerSlot, synthesisPrompt, prefs.stableSeconds, prefs.maxRetries)
                     if (cancelled) return
                     coderInstruction = appendSlotStyleDirective(coderSlot, rawCoderInstruction)
                 }
@@ -236,7 +243,7 @@ class OrchestratorEngine(
                 )
                 listener.onLog("--- ${coderSlot.shortLabel} đang viết code / xử lý vòng $cycle ---")
 
-                latestCoderData = bridge.sendPromptAndWait(coderSlot, coderInstruction, prefs.stableSeconds)
+                latestCoderData = bridge.sendPromptWithRetry(coderSlot, coderInstruction, prefs.stableSeconds, prefs.maxRetries)
                 if (cancelled) return
 
                 completedCycles = cycle
@@ -367,6 +374,11 @@ class OrchestratorEngine(
             sb.append("- Nếu cần làm tiếp hoặc soi lỗi vòng $cycle/$maxCycles: trả về status = \"CONTINUE\" và CHỦ ĐỘNG CHỌN đúng số lượng Chuyên gia cần thiết (1..${specialists.size} con, hoặc assignments rỗng + direct_coder_prompt nếu chỉ cần sửa nhanh 1 chỗ).\n\n")
         }
 
+        val latestFile = bridge.getLatestCapturedFile()
+        if (latestFile != null) {
+            sb.append("### File mới nhất vừa thu được từ hệ thống: ").append(latestFile.name).append("\n")
+            sb.append("Nếu con Chuyên gia nào cần nhận file này để kiểm tra/phân tích, hãy thêm "attach_latest_file": true vào mục của con đó.\n\n")
+        }
         sb.append("### ĐỊNH DẠNG JSON BẮT BUỘC\n")
         sb.append("Trả về DUY NHẤT một khối ```json đúng mẫu:\n")
         sb.append("```json\n")
@@ -376,7 +388,7 @@ class OrchestratorEngine(
         sb.append("  \"final_summary\": \"Chỉ điền khi status là COMPLETED\",\n")
         sb.append("  \"direct_coder_prompt\": \"Chỉ điền khi assignments rỗng (việc quá nhỏ không cần gọi chuyên gia)\",\n")
         sb.append("  \"assignments\": [\n")
-        sb.append("    {\"slot\": \"${specialists.first().shortLabel}\", \"role\": \"Mảng chuyên môn cụ thể\", \"prompt\": \"Yêu cầu chi tiết gửi riêng cho con này\"}\n")
+        sb.append("    {\"slot\": \"${specialists.first().shortLabel}\", \"role\": \"Mảng chuyên môn cụ thể\", \"attach_latest_file\": false, \"prompt\": \"Yêu cầu chi tiết gửi riêng cho con này\"}\n")
         sb.append("  ]\n")
         sb.append("}\n")
         sb.append("```\n")
@@ -432,8 +444,9 @@ class OrchestratorEngine(
                         } ?: specialists[i % specialists.size]
                         val role = item.optString("role", "Chuyên gia phân tích").trim()
                         val prompt = item.optString("prompt", "").trim()
+                        val attachFile = item.optBoolean("attach_latest_file", false)
                         if (prompt.isNotEmpty() && parsedAssigns.none { it.slot == matchedSlot }) {
-                            parsedAssigns.add(SpecialistAssignment(matchedSlot, role, prompt))
+                            parsedAssigns.add(SpecialistAssignment(matchedSlot, role, prompt, attachFile))
                         }
                     }
                 }

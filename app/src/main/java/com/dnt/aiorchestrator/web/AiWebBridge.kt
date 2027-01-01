@@ -2,9 +2,13 @@ package com.dnt.aiorchestrator.web
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
+import android.util.Base64
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -20,6 +24,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class AiWebBridge(
     private val context: Context,
@@ -30,6 +39,16 @@ class AiWebBridge(
     private val webViews = LinkedHashMap<AiSlot, WebView>()
     private val pendingReplies = LinkedHashMap<AiSlot, CompletableDeferred<String>>()
     private val pendingReadyChecks = LinkedHashMap<AiSlot, CompletableDeferred<Boolean>>()
+    private val pendingUploadFile = LinkedHashMap<AiSlot, File>()
+    private val lastFileBySlot = LinkedHashMap<AiSlot, File>()
+    private val ioExecutor = Executors.newCachedThreadPool()
+
+    @Volatile
+    private var latestCapturedFile: File? = null
+
+    fun getLatestCapturedFile(): File? = latestCapturedFile
+
+    fun getLastFileForSlot(slot: AiSlot): File? = lastFileBySlot[slot]
 
     fun isMultiProfileSupported(): Boolean {
         return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -81,7 +100,35 @@ class AiWebBridge(
                     } catch (_: Exception) {}
                 }
             }
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    val fileToUpload = pendingUploadFile.remove(slot)
+                    if (fileToUpload != null && fileToUpload.exists() && filePathCallback != null) {
+                        filePathCallback.onReceiveValue(arrayOf(Uri.fromFile(fileToUpload)))
+                        onLog("[${slot.shortLabel}] Đã tự động nạp file đính kèm: ${fileToUpload.name}")
+                        return true
+                    }
+                    return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
+                }
+            }
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    val cookieStr = try {
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                            WebViewCompat.getProfile(this).cookieManager.getCookie(url)
+                        } else {
+                            CookieManager.getInstance().getCookie(url)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    downloadFileSilently(slot, url, userAgent, contentDisposition, mimeType, cookieStr)
+                }
+            }
             addJavascriptInterface(JsCallback(slot), "AndroidAiBridge")
             loadUrl(initialUrl)
         }
@@ -305,6 +352,145 @@ class AiWebBridge(
         checks.forEach { if (!it.isCompleted) it.cancel() }
     }
 
+    suspend fun sendPromptWithRetry(
+        slot: AiSlot,
+        prompt: String,
+        stableSeconds: Int,
+        maxRetries: Int = 2,
+        attachFile: File? = null,
+        timeoutMs: Long = 240_000L
+    ): String {
+        var lastReply = ""
+        val totalAttempts = maxRetries.coerceIn(0, 4) + 1
+        for (attempt in 1..totalAttempts) {
+            if (attachFile != null && attachFile.exists()) {
+                attachFileToSlot(slot, attachFile)
+                delay(1800L)
+            }
+            val reply = sendPromptAndWait(slot, prompt, stableSeconds, timeoutMs)
+            lastReply = reply
+            if (!isErrorOrEmptyReply(reply)) {
+                return reply
+            }
+            if (attempt < totalAttempts) {
+                onLog("[${slot.shortLabel}] Phản hồi lỗi hoặc rỗng (${reply.length} ký tự). Đang tự thử gửi lại (${attempt + 1}/$totalAttempts)...")
+                tryClickRetryButton(slot)
+                delay(3000L)
+            }
+        }
+        return lastReply
+    }
+
+    private fun isErrorOrEmptyReply(reply: String): Boolean {
+        val clean = reply.trim()
+        if (clean.length < 20) return true
+        val low = clean.lowercase()
+        val errorHints = listOf(
+            "something went wrong",
+            "đã xảy ra lỗi",
+            "there was a problem",
+            "unable to process",
+            "network error",
+            "lỗi kết nối",
+            "please try again",
+            "vui lòng thử lại"
+        )
+        return clean.length < 240 && errorHints.any { low.contains(it) }
+    }
+
+    private fun tryClickRetryButton(slot: AiSlot) {
+        val wv = webViews[slot] ?: return
+        val js = """
+            (function() {
+              try {
+                var btns = document.querySelectorAll('button, [role="button"]');
+                for (var i = 0; i < btns.length; i++) {
+                  var b = btns[i];
+                  var txt = ((b.innerText || b.getAttribute('aria-label') || '')).toLowerCase();
+                  if ((txt.indexOf('try again') >= 0 || txt.indexOf('thử lại') >= 0 || txt.indexOf('regenerate') >= 0) && b.offsetParent !== null) {
+                    b.click();
+                    AndroidAiBridge.onStatus('Đã tự bấm nút Thử lại trên web.');
+                    return;
+                  }
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        mainHandler.post { wv.evaluateJavascript(js, null) }
+    }
+
+    fun attachFileToSlot(slot: AiSlot, file: File) {
+        val wv = webViews[slot] ?: return
+        if (!file.exists()) return
+        pendingUploadFile[slot] = file
+        onLog("[${slot.shortLabel}] Đang tự đính kèm file '${file.name}'...")
+        val js = """
+            (function() {
+              try {
+                var inputs = document.querySelectorAll('input[type="file"]');
+                if (inputs.length > 0) {
+                  inputs[inputs.length - 1].click();
+                  return;
+                }
+                var btns = document.querySelectorAll('button, [role="button"]');
+                for (var i = 0; i < btns.length; i++) {
+                  var b = btns[i];
+                  var txt = ((b.innerText || b.getAttribute('aria-label') || b.getAttribute('title') || '')).toLowerCase();
+                  if ((txt.indexOf('upload') >= 0 || txt.indexOf('tải tệp') >= 0 || txt.indexOf('đính kèm') >= 0 || txt.indexOf('add file') >= 0 || txt.indexOf('thêm tệp') >= 0) && b.offsetParent !== null) {
+                    b.click();
+                    setTimeout(function() {
+                      var ins = document.querySelectorAll('input[type="file"]');
+                      if (ins.length > 0) ins[ins.length - 1].click();
+                    }, 450);
+                    return;
+                  }
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        mainHandler.post { wv.evaluateJavascript(js, null) }
+    }
+
+    private fun downloadFileSilently(
+        slot: AiSlot,
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        cookieHeader: String?
+    ) {
+        ioExecutor.execute {
+            try {
+                val dir = File(context.filesDir, "session_files")
+                if (!dir.exists()) dir.mkdirs()
+                val rawName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val target = File(dir, "${System.currentTimeMillis()}_$rawName")
+
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    if (!userAgent.isNullOrBlank()) setRequestProperty("User-Agent", userAgent)
+                    if (!cookieHeader.isNullOrBlank()) setRequestProperty("Cookie", cookieHeader)
+                }
+                if (conn.responseCode in 200..299) {
+                    conn.inputStream.use { input ->
+                        FileOutputStream(target).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    latestCapturedFile = target
+                    lastFileBySlot[slot] = target
+                    onLog("[${slot.shortLabel}] Đã tự tải file ngầm: ${target.name} (${target.length() / 1024} KB)")
+                }
+                conn.disconnect()
+            } catch (e: Exception) {
+                onLog("[${slot.shortLabel}] Lỗi tải file ngầm: ${e.message}")
+            }
+        }
+    }
+
     suspend fun sendPromptAndWait(
         slot: AiSlot,
         prompt: String,
@@ -370,6 +556,26 @@ class AiWebBridge(
             val deferred = pendingReplies[slot]
             if (deferred != null && !deferred.isCompleted) {
                 deferred.complete(clean)
+            }
+        }
+
+        @JavascriptInterface
+        fun onBlobFileCaptured(fileName: String, base64Data: String) {
+            ioExecutor.execute {
+                try {
+                    val dir = File(context.filesDir, "session_files")
+                    if (!dir.exists()) dir.mkdirs()
+                    val safeName = fileName.ifBlank { "ai_output.txt" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val target = File(dir, "${System.currentTimeMillis()}_$safeName")
+                    val pureB64 = base64Data.substringAfter("base64,", base64Data)
+                    val bytes = Base64.decode(pureB64, Base64.DEFAULT)
+                    target.writeBytes(bytes)
+                    latestCapturedFile = target
+                    lastFileBySlot[slot] = target
+                    onLog("[${slot.shortLabel}] Đã tự thu file blob: ${target.name} (${bytes.size / 1024} KB)")
+                } catch (e: Exception) {
+                    onLog("[${slot.shortLabel}] Lỗi lưu file blob: ${e.message}")
+                }
             }
         }
     }

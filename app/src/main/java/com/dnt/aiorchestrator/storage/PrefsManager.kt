@@ -142,4 +142,12 @@ class PrefsManager(context: Context) {
     var stableSeconds: Int
         get() = prefs.getInt("stable_seconds", 5).coerceIn(3, 20)
         set(value) = prefs.edit().putInt("stable_seconds", value.coerceIn(3, 20)).apply()
+
+    var autoUpdateEnabled: Boolean
+        get() = prefs.getBoolean("auto_update_enabled", true)
+        set(value) = prefs.edit().putBoolean("auto_update_enabled", value).apply()
+
+    var maxRetries: Int
+        get() = prefs.getInt("max_retries", 2).coerceIn(0, 4)
+        set(value) = prefs.edit().putInt("max_retries", value.coerceIn(0, 4)).apply()
 }

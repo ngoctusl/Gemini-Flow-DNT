@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -18,6 +19,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -35,7 +37,9 @@ import com.dnt.aiorchestrator.model.WorkMode
 import com.dnt.aiorchestrator.service.OrchestratorForegroundService
 import com.dnt.aiorchestrator.storage.PrefsManager
 import com.dnt.aiorchestrator.storage.ProjectStore
+import com.dnt.aiorchestrator.updater.AppUpdateManager
 import com.dnt.aiorchestrator.web.AiWebBridge
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -52,6 +56,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var projectStore: ProjectStore
     private lateinit var webBridge: AiWebBridge
     private lateinit var engine: OrchestratorEngine
+    private lateinit var updateManager: AppUpdateManager
 
     private var activeWebSlot: AiSlot = AiSlot.SLOT_1
     private var editingConfigSlot: AiSlot = AiSlot.SLOT_1
@@ -108,6 +113,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var spinnerSlotModel: Spinner
     private lateinit var spinnerSlotWebMode: Spinner
     private lateinit var etSlotCustomNote: EditText
+    private lateinit var tvCurrentAppVersion: TextView
+    private lateinit var cbAutoUpdate: CheckBox
+    private lateinit var tvUpdateStatus: TextView
+    private lateinit var btnCheckUpdateNow: Button
 
     private var ignoreProviderSpinner = false
     private var ignoreRoleSpinners = false
@@ -120,6 +129,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         projectStore = ProjectStore(this)
         webBridge = AiWebBridge(this) { msg -> onLog(msg) }
         engine = OrchestratorEngine(webBridge, prefs, projectStore, this)
+        updateManager = AppUpdateManager(this)
 
         bindViews()
         updateMultiProfileStatusBanner()
@@ -136,6 +146,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         requestNotificationPermissionIfNeeded()
 
         switchTab(0)
+        scheduleSilentUpdateCheck()
         selectWebSlot(AiSlot.SLOT_1)
     }
 
@@ -184,6 +195,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         spinnerSlotModel = findViewById(R.id.spinnerSlotModel)
         spinnerSlotWebMode = findViewById(R.id.spinnerSlotWebMode)
         etSlotCustomNote = findViewById(R.id.etSlotCustomNote)
+        tvCurrentAppVersion = findViewById(R.id.tvCurrentAppVersion)
+        cbAutoUpdate = findViewById(R.id.cbAutoUpdate)
+        tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
+        btnCheckUpdateNow = findViewById(R.id.btnCheckUpdateNow)
     }
 
     private fun updateMultiProfileStatusBanner() {
@@ -404,6 +419,8 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 "• Giữ nguyên đoạn chat dự án đang dở trên $coder (mở sẵn trong tab 'Các AI').\n" +
                     "• App tự hỏi $coder tóm tắt dự án → đẩy sang $mgr (New Chat) chọn Chuyên gia phù hợp → tổng hợp cho $coder làm tiếp."
         }
+        tvCurrentAppVersion.text = "Phiên bản hiện tại: v${updateManager.getCurrentVersionName()}"
+        cbAutoUpdate.isChecked = prefs.autoUpdateEnabled
         updateRoleSummaries()
     }
 
@@ -478,6 +495,89 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             }
             toast("Đã lưu & áp dụng cho ${editingConfigSlot.shortLabel}: ${newCfg.geminiModel.labelVi} / ${newCfg.webMode.labelVi}")
         }
+
+        cbAutoUpdate.setOnCheckedChangeListener { _, isChecked ->
+            prefs.autoUpdateEnabled = isChecked
+        }
+
+        btnCheckUpdateNow.setOnClickListener {
+            checkAndDownloadUpdate(isManual = true)
+        }
+    }
+
+    private fun scheduleSilentUpdateCheck() {
+        if (!prefs.autoUpdateEnabled) return
+        lifecycleScope.launch {
+            delay(3000L)
+            checkAndDownloadUpdate(isManual = false)
+        }
+    }
+
+    private fun checkAndDownloadUpdate(isManual: Boolean) {
+        lifecycleScope.launch {
+            if (isManual) {
+                btnCheckUpdateNow.isEnabled = false
+                tvUpdateStatus.text = "Đang kiểm tra bản mới..."
+            }
+            val release = updateManager.checkLatestRelease()
+            if (release == null) {
+                if (isManual) {
+                    tvUpdateStatus.text = "Bạn đang dùng phiên bản mới nhất (v${updateManager.getCurrentVersionName()})."
+                    toast("App đã ở phiên bản mới nhất!")
+                    btnCheckUpdateNow.isEnabled = true
+                }
+                return@launch
+            }
+
+            tvUpdateStatus.text = "Tìm thấy bản v${release.versionName}! Đang tải ngầm..."
+            if (isManual) {
+                toast("Đang tải bản cập nhật v${release.versionName}...")
+            }
+            val apkFile = updateManager.downloadApk(release) { pct ->
+                runOnUiThread {
+                    tvUpdateStatus.text = "Đang tải bản v${release.versionName}: $pct%"
+                }
+            }
+            if (isManual) btnCheckUpdateNow.isEnabled = true
+
+            if (apkFile == null) {
+                tvUpdateStatus.text = "Không tải được bản v${release.versionName}. Vui lòng thử lại sau."
+                if (isManual) toast("Tải bản cập nhật thất bại, hãy kiểm tra mạng.")
+                return@launch
+            }
+
+            tvUpdateStatus.text = "Đã tải sẵn bản v${release.versionName}. Chạm để cài đặt."
+            OrchestratorForegroundService.pushAlert(this@MainActivity, "Gemini Flow có bản mới v${release.versionName}", "Đã tải sẵn file cài đặt. Chạm để mở app và bấm Cập nhật ngay.")
+            promptInstallUpdate(release.versionName, release.releaseNotes, apkFile)
+        }
+    }
+
+    private fun promptInstallUpdate(versionName: String, notes: String, apkFile: File) {
+        if (isFinishing || isDestroyed) return
+        val msg = buildString {
+            append("Bản mới v$versionName đã được tải sẵn về máy.")
+            if (notes.isNotBlank()) {
+                append("\n\nNội dung cập nhật:\n")
+                append(notes.take(400))
+            }
+            append("\n\nBấm Cập nhật để cài đè giữ nguyên toàn bộ tài khoản và dữ liệu.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Có bản cập nhật v$versionName")
+            .setMessage(msg)
+            .setPositiveButton("Cập nhật ngay") { _, _ ->
+                if (!updateManager.canInstallPackages()) {
+                    toast("Hãy bật 'Cho phép từ nguồn này' rồi bấm Cập nhật lại.")
+                    updateManager.openInstallPermissionSettings()
+                } else {
+                    val launched = updateManager.launchApkInstaller(apkFile)
+                    if (!launched) {
+                        toast("Không mở được trình cài đặt APK.")
+                    }
+                }
+            }
+            .setNegativeButton("Để sau", null)
+            .show()
     }
 
     private fun switchTab(index: Int) {
@@ -632,7 +732,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             progressPipeline.progress = progress
             tvLiveStepDetail.text = detail
             tvHeaderStatus.text = "$phaseLabel • $progress%"
-            OrchestratorForegroundService.startOrUpdate(this, "$phaseLabel: $detail")
+            OrchestratorForegroundService.startOrUpdate(this, "$phaseLabel: $detail", progress)
         }
     }
 

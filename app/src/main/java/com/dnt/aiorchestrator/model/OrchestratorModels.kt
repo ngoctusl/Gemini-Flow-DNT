@@ -67,7 +67,8 @@ data class AiProviderPreset(
 data class SpecialistAssignment(
     val slot: AiSlot,
     val domainRole: String,
-    val prompt: String
+    val prompt: String,
+    val attachLatestFile: Boolean = false
 )
 
 enum class CycleStage(val labelVi: String) {
