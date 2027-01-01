@@ -1,0 +1,89 @@
+package com.dnt.aiorchestrator.model
+
+enum class WorkMode {
+    NEW_PROJECT,
+    CONTINUE_EXISTING
+}
+
+enum class AiSlot(val index: Int, val shortLabel: String, val profileName: String) {
+    SLOT_1(0, "TK 1", "ai_profile_slot_0"),
+    SLOT_2(1, "TK 2", "ai_profile_slot_1"),
+    SLOT_3(2, "TK 3", "ai_profile_slot_2"),
+    SLOT_4(3, "TK 4", "ai_profile_slot_3"),
+    SLOT_5(4, "TK 5", "ai_profile_slot_4")
+}
+
+enum class SlotWorkStyle(val labelVi: String, val directiveVi: String) {
+    TASK_STRUCTURED(
+        "Giao nhiệm vụ (Ngắn gọn, checklist)",
+        "Phong cách Giao nhiệm vụ: Trả lời ngắn gọn, súc tích dạng checklist và hành động cụ thể, không lan man."
+    ),
+    CHAT_DEEP(
+        "Chat phân tích sâu (Gợi mở nhiều ý tưởng)",
+        "Phong cách Chat phân tích sâu: Thảo luận đa chiều, phản biện kỹ và chủ động đề xuất nhiều phương án hay."
+    ),
+    CODE_CLEAN(
+        "Chuyên Code sạch & Tối ưu",
+        "Phong cách Chuyên Code: Tập trung mã nguồn sạch, đủ import, xử lý triệt để trường hợp biên, bỏ lời thừa."
+    ),
+    UI_NEON(
+        "Thiết kế UI phong cách Neon / Dark hiện đại",
+        "Phong cách UI Neon / Dark: Ưu tiên giao diện nền tối sang trọng, điểm nhấn phát sáng Neon tinh tế, kính mờ Glassmorphism, tương phản rõ và mượt mắt."
+    ),
+    UI_MINIMAL(
+        "Thiết kế UI Tối giản / Dễ dùng 1 tay",
+        "Phong cách UI Tối giản: Bố cục thoáng sạch, chữ rõ, nút to dễ thao tác 1 tay, giảm tối đa số bước bấm cho người dùng."
+    )
+}
+
+enum class PreferredWebMode(val labelVi: String, val jsKeyword: String) {
+    DEFAULT("Mặc định của trang web", ""),
+    FAST("Ưu tiên Nhanh (Flash / Fast)", "Flash"),
+    THINKING("Ưu tiên Suy luận sâu (Pro / Thinking)", "Thinking"),
+    CANVAS("Bật chế độ Canvas / Code (nếu có)", "Canvas")
+}
+
+data class SlotProfileConfig(
+    val url: String,
+    val workStyle: SlotWorkStyle,
+    val webMode: PreferredWebMode,
+    val customNote: String
+)
+
+data class AiProviderPreset(
+    val name: String,
+    val url: String
+)
+
+data class SpecialistAssignment(
+    val slot: AiSlot,
+    val domainRole: String,
+    val prompt: String
+)
+
+enum class CycleStage(val labelVi: String) {
+    DISPATCHING("TK Tổng hợp đang đánh giá & chọn số lượng AI..."),
+    SPECIALISTS_RUNNING("Các AI Chuyên gia được chọn đang phân tích..."),
+    SYNTHESIZING("TK Tổng hợp đang gom kết quả & viết lệnh Code..."),
+    CODING("TK Lập trình đang thực thi..."),
+    COMPLETED("Hoàn thành vòng"),
+    STOPPED("Đã dừng")
+}
+
+data class LoopCycleCard(
+    val cycleNumber: Int,
+    val goal: String,
+    val specialistRoles: List<String>,
+    var stage: CycleStage
+)
+
+data class ProjectRecord(
+    val id: String,
+    val title: String,
+    val masterGoal: String,
+    val modeName: String,
+    val updatedAt: String,
+    val cyclesCompleted: Int,
+    val status: String,
+    val latestSummary: String
+)
