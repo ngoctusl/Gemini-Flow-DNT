@@ -341,7 +341,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     }
 
     private fun setupPerSlotConfigSpinners() {
-        val slotLabels = AiSlot.entries.map { "${it.shortLabel} (${prefs.getRoleDisplayName(it)})" }
+        val slotLabels = AiSlot.entries.map { prefs.getRoleDisplayName(it) }
         val slotAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, slotLabels)
         slotAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerConfigSlot.adapter = slotAdapter
@@ -419,7 +419,9 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 "• Giữ nguyên đoạn chat dự án đang dở trên $coder (mở sẵn trong tab 'Các AI').\n" +
                     "• App tự hỏi $coder tóm tắt dự án → đẩy sang $mgr (New Chat) chọn Chuyên gia phù hợp → tổng hợp cho $coder làm tiếp."
         }
-        tvCurrentAppVersion.text = "Phiên bản hiện tại: v${updateManager.getCurrentVersionName()}"
+        val curVer = updateManager.getCurrentVersionName()
+        findViewById<TextView>(R.id.tvVersionBadge).text = "v$curVer"
+        tvCurrentAppVersion.text = "Phiên bản hiện tại: v$curVer"
         cbAutoUpdate.isChecked = prefs.autoUpdateEnabled
         updateRoleSummaries()
     }
