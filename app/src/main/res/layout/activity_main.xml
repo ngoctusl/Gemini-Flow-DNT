@@ -698,7 +698,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Phiên bản hiện tại: v1.0.8"
+                        android:text="Phiên bản hiện tại: v1.0.9"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 

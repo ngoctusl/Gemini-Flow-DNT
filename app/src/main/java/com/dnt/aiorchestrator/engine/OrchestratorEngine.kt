@@ -61,7 +61,7 @@ class OrchestratorEngine(
         val cycles = ArrayList<LoopCycleCard>()
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.8)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.9)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -377,7 +377,7 @@ class OrchestratorEngine(
         val latestFile = bridge.getLatestCapturedFile()
         if (latestFile != null) {
             sb.append("### File mới nhất vừa thu được từ hệ thống: ").append(latestFile.name).append("\n")
-            sb.append("Nếu con Chuyên gia nào cần nhận file này để kiểm tra/phân tích, hãy thêm "attach_latest_file": true vào mục của con đó.\n\n")
+            sb.append("Nếu con Chuyên gia nào cần nhận file này để kiểm tra/phân tích, hãy thêm \"attach_latest_file\": true vào mục của con đó.\n\n")
         }
         sb.append("### ĐỊNH DẠNG JSON BẮT BUỘC\n")
         sb.append("Trả về DUY NHẤT một khối ```json đúng mẫu:\n")
