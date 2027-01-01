@@ -13,6 +13,21 @@ enum class AiSlot(val index: Int, val shortLabel: String, val profileName: Strin
     SLOT_5(4, "TK 5", "ai_profile_slot_4")
 }
 
+enum class PreferredGeminiModel(val labelVi: String, val jsKeyword: String) {
+    DEFAULT("Mặc định của trang web", ""),
+    NEON("Tự chọn Gemini Neon", "Neon"),
+    HELIUM("Tự chọn Gemini Helium (Nhanh)", "Helium"),
+    ARGON("Tự chọn Gemini Argon (Pro)", "Argon"),
+    CARBON("Tự chọn Gemini Carbon (Ultra)", "Carbon")
+}
+
+enum class PreferredWebMode(val labelVi: String, val jsKeywords: String) {
+    DEFAULT("Mặc định của trang web", ""),
+    CHAT("Chế độ Chat (Trò chuyện)", "chat|trò chuyện"),
+    TASK("Chế độ Giao nhiệm vụ (Task)", "task|nhiệm vụ|giao nhiệm vụ"),
+    CANVAS("Bật Canvas / Code (nếu có)", "canvas")
+}
+
 enum class SlotWorkStyle(val labelVi: String, val directiveVi: String) {
     TASK_STRUCTURED(
         "Giao nhiệm vụ (Ngắn gọn, checklist)",
@@ -36,18 +51,12 @@ enum class SlotWorkStyle(val labelVi: String, val directiveVi: String) {
     )
 }
 
-enum class PreferredWebMode(val labelVi: String, val jsKeyword: String) {
-    DEFAULT("Mặc định của trang web", ""),
-    FAST("Ưu tiên Nhanh (Flash / Fast)", "Flash"),
-    THINKING("Ưu tiên Suy luận sâu (Pro / Thinking)", "Thinking"),
-    CANVAS("Bật chế độ Canvas / Code (nếu có)", "Canvas")
-}
-
 data class SlotProfileConfig(
     val url: String,
     val workStyle: SlotWorkStyle,
-    val webMode: PreferredWebMode,
-    val customNote: String
+    val geminiModel: PreferredGeminiModel = PreferredGeminiModel.NEON,
+    val webMode: PreferredWebMode = PreferredWebMode.DEFAULT,
+    val customNote: String = ""
 )
 
 data class AiProviderPreset(

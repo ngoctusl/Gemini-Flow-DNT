@@ -14,6 +14,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.dnt.aiorchestrator.model.AiSlot
+import com.dnt.aiorchestrator.model.PreferredGeminiModel
 import com.dnt.aiorchestrator.model.PreferredWebMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -68,6 +69,17 @@ class AiWebBridge(
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     return false
                 }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    try {
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) && view != null) {
+                            WebViewCompat.getProfile(view).cookieManager.flush()
+                        } else {
+                            CookieManager.getInstance().flush()
+                        }
+                    } catch (_: Exception) {}
+                }
             }
             webChromeClient = WebChromeClient()
             addJavascriptInterface(JsCallback(slot), "AndroidAiBridge")
@@ -81,6 +93,7 @@ class AiWebBridge(
     suspend fun openFreshNewChat(
         slot: AiSlot,
         baseUrl: String,
+        preferredModel: PreferredGeminiModel = PreferredGeminiModel.DEFAULT,
         preferredWebMode: PreferredWebMode = PreferredWebMode.DEFAULT
     ): Boolean {
         val wv = webViews[slot] ?: return false
@@ -100,31 +113,119 @@ class AiWebBridge(
             delay(1400L)
         }
 
-        if (ready && preferredWebMode != PreferredWebMode.DEFAULT) {
-            trySelectPreferredWebMode(slot, preferredWebMode)
-            delay(800L)
+        if (ready && (preferredModel != PreferredGeminiModel.DEFAULT || preferredWebMode != PreferredWebMode.DEFAULT)) {
+            applyPreferredModelAndMode(slot, preferredModel, preferredWebMode)
+            delay(1400L)
         }
         onLog("[${slot.shortLabel}] ${if (ready) "Đã sẵn sàng!" else "Tải hơi chậm, tiếp tục thử gửi lệnh."}")
         return ready
     }
 
-    private fun trySelectPreferredWebMode(slot: AiSlot, mode: PreferredWebMode) {
+    fun applyPreferredModelAndMode(
+        slot: AiSlot,
+        model: PreferredGeminiModel,
+        mode: PreferredWebMode
+    ) {
         val wv = webViews[slot] ?: return
-        val kw = JSONObject.quote(mode.jsKeyword)
+        if (model == PreferredGeminiModel.DEFAULT && mode == PreferredWebMode.DEFAULT) return
+        val modelKw = JSONObject.quote(model.jsKeyword)
+        val modeKws = JSONObject.quote(mode.jsKeywords)
         val js = """
             (function() {
               try {
-                var kw = ($kw).toLowerCase();
-                if (!kw) return;
-                var buttons = document.querySelectorAll('button, [role="button"], [role="menuitem"]');
-                for (var i = 0; i < buttons.length; i++) {
-                  var b = buttons[i];
-                  var txt = ((b.innerText || b.getAttribute('aria-label') || '')).toLowerCase();
-                  if (txt.indexOf(kw) >= 0 && b.offsetParent !== null) {
-                    b.click();
-                    AndroidAiBridge.onStatus('Đã tự chọn chế độ web ưu tiên: ' + kw);
+                function isVisible(el) {
+                  if (!el) return false;
+                  var r = el.getBoundingClientRect();
+                  return r.width > 0 && r.height > 0;
+                }
+                function getLabel(el) {
+                  return ((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).toLowerCase().trim();
+                }
+
+                // Step 1: Toggle interaction mode (Chat / Task / Canvas) if configured
+                var modeRaw = ($modeKws).toLowerCase().trim();
+                if (modeRaw) {
+                  var modeTokens = modeRaw.split('|');
+                  var modeBtns = document.querySelectorAll('button, [role="button"], [role="tab"], [role="radio"]');
+                  for (var m = 0; m < modeBtns.length; m++) {
+                    var mb = modeBtns[m];
+                    if (!isVisible(mb)) continue;
+                    var mtxt = getLabel(mb);
+                    if (mtxt.length > 48) continue;
+                    var matchedMode = false;
+                    for (var t = 0; t < modeTokens.length; t++) {
+                      if (modeTokens[t] && mtxt.indexOf(modeTokens[t]) >= 0) {
+                        matchedMode = true;
+                        break;
+                      }
+                    }
+                    if (matchedMode) {
+                      var alreadyOn = mb.getAttribute('aria-pressed') === 'true' ||
+                        mb.getAttribute('aria-selected') === 'true' ||
+                        mb.getAttribute('aria-checked') === 'true';
+                      if (!alreadyOn) {
+                        mb.click();
+                        AndroidAiBridge.onStatus('Đã tự bật chế độ: ' + modeTokens[0]);
+                      }
+                      break;
+                    }
+                  }
+                }
+
+                // Step 2: Select Gemini model (Neon / Helium / Argon / Carbon) via 2-step dropdown
+                var targetModel = ($modelKw).toLowerCase().trim();
+                if (!targetModel) return;
+
+                var pickerHints = ['helium', 'neon', 'argon', 'carbon', 'flash', 'pro', 'thinking', 'model', 'mô hình', 'chọn mô hình'];
+                var allBtns = document.querySelectorAll('button, [role="button"]');
+                var pickerBtn = null;
+                for (var i = 0; i < allBtns.length; i++) {
+                  var b = allBtns[i];
+                  if (!isVisible(b)) continue;
+                  var txt = getLabel(b);
+                  if (txt.length === 0 || txt.length > 60) continue;
+                  var looksLikePicker = false;
+                  for (var h = 0; h < pickerHints.length; h++) {
+                    if (txt.indexOf(pickerHints[h]) >= 0) {
+                      looksLikePicker = true;
+                      break;
+                    }
+                  }
+                  if (looksLikePicker) {
+                    if (txt.indexOf(targetModel) >= 0 && b.getAttribute('aria-haspopup')) {
+                      AndroidAiBridge.onStatus('Đang dùng sẵn model ' + ($modelKw));
+                      return;
+                    }
+                    pickerBtn = b;
+                    if (b.getAttribute('aria-haspopup') || txt.indexOf('model') >= 0 || txt.indexOf('mô hình') >= 0) {
+                      break;
+                    }
+                  }
+                }
+
+                if (pickerBtn) {
+                  var currentText = getLabel(pickerBtn);
+                  if (currentText.indexOf(targetModel) >= 0) {
+                    AndroidAiBridge.onStatus('Đang dùng sẵn model ' + ($modelKw));
                     return;
                   }
+                  pickerBtn.click();
+                  setTimeout(function() {
+                    try {
+                      var items = document.querySelectorAll('[role="menuitem"], [role="option"], [role="menuitemradio"], button, li, div[tabindex]');
+                      for (var k = 0; k < items.length; k++) {
+                        var item = items[k];
+                        if (!isVisible(item) || item === pickerBtn) continue;
+                        var itxt = getLabel(item);
+                        if (itxt.indexOf(targetModel) >= 0 && itxt.length < 140) {
+                          item.click();
+                          AndroidAiBridge.onStatus('Đã tự chọn model ' + ($modelKw));
+                          return;
+                        }
+                      }
+                      AndroidAiBridge.onStatus('Không thấy mục model ' + ($modelKw) + ' trong danh sách, giữ nguyên model hiện tại.');
+                    } catch (e2) {}
+                  }, 520);
                 }
               } catch (e) {}
             })();

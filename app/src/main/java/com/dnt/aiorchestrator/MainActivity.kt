@@ -27,6 +27,7 @@ import com.dnt.aiorchestrator.engine.OrchestratorEngine
 import com.dnt.aiorchestrator.model.AiSlot
 import com.dnt.aiorchestrator.model.CycleStage
 import com.dnt.aiorchestrator.model.LoopCycleCard
+import com.dnt.aiorchestrator.model.PreferredGeminiModel
 import com.dnt.aiorchestrator.model.PreferredWebMode
 import com.dnt.aiorchestrator.model.SlotProfileConfig
 import com.dnt.aiorchestrator.model.SlotWorkStyle
@@ -104,6 +105,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var spinnerConfigSlot: Spinner
     private lateinit var etSlotUrl: EditText
     private lateinit var spinnerSlotStyle: Spinner
+    private lateinit var spinnerSlotModel: Spinner
     private lateinit var spinnerSlotWebMode: Spinner
     private lateinit var etSlotCustomNote: EditText
 
@@ -179,6 +181,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         spinnerConfigSlot = findViewById(R.id.spinnerConfigSlot)
         etSlotUrl = findViewById(R.id.etSlotUrl)
         spinnerSlotStyle = findViewById(R.id.spinnerSlotStyle)
+        spinnerSlotModel = findViewById(R.id.spinnerSlotModel)
         spinnerSlotWebMode = findViewById(R.id.spinnerSlotWebMode)
         etSlotCustomNote = findViewById(R.id.etSlotCustomNote)
     }
@@ -333,6 +336,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         styleAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerSlotStyle.adapter = styleAdapter
 
+        val modelLabels = PreferredGeminiModel.entries.map { it.labelVi }
+        val modelAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, modelLabels)
+        modelAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerSlotModel.adapter = modelAdapter
+
         val webModeLabels = PreferredWebMode.entries.map { it.labelVi }
         val webModeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, webModeLabels)
         webModeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
@@ -352,6 +360,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         val cfg = prefs.getSlotConfig(slot)
         etSlotUrl.setText(cfg.url)
         spinnerSlotStyle.setSelection(SlotWorkStyle.entries.indexOf(cfg.workStyle).coerceAtLeast(0))
+        spinnerSlotModel.setSelection(PreferredGeminiModel.entries.indexOf(cfg.geminiModel).coerceAtLeast(0))
         spinnerSlotWebMode.setSelection(PreferredWebMode.entries.indexOf(cfg.webMode).coerceAtLeast(0))
         etSlotCustomNote.setText(cfg.customNote)
     }
@@ -453,15 +462,21 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
 
         findViewById<Button>(R.id.btnSaveSlotConfig).setOnClickListener {
+            val oldUrl = prefs.getUrlForSlot(editingConfigSlot)
             val newCfg = SlotProfileConfig(
-                url = etSlotUrl.text.toString().trim().ifEmpty { prefs.getUrlForSlot(editingConfigSlot) },
+                url = etSlotUrl.text.toString().trim().ifEmpty { oldUrl },
                 workStyle = SlotWorkStyle.entries[spinnerSlotStyle.selectedItemPosition],
+                geminiModel = PreferredGeminiModel.entries[spinnerSlotModel.selectedItemPosition],
                 webMode = PreferredWebMode.entries[spinnerSlotWebMode.selectedItemPosition],
                 customNote = etSlotCustomNote.text.toString()
             )
             prefs.saveSlotConfig(editingConfigSlot, newCfg)
-            webBridge.loadUrl(editingConfigSlot, newCfg.url)
-            toast("Đã lưu mặc định cho ${editingConfigSlot.shortLabel} (${newCfg.workStyle.labelVi})!")
+            if (newCfg.url != oldUrl) {
+                webBridge.loadUrl(editingConfigSlot, newCfg.url)
+            } else {
+                webBridge.applyPreferredModelAndMode(editingConfigSlot, newCfg.geminiModel, newCfg.webMode)
+            }
+            toast("Đã lưu & áp dụng cho ${editingConfigSlot.shortLabel}: ${newCfg.geminiModel.labelVi} / ${newCfg.webMode.labelVi}")
         }
     }
 

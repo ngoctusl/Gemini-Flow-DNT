@@ -629,7 +629,20 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Chế độ Model / Công cụ ưu tiên trên web AI:"
+                        android:text="Model Gemini tự chọn (Neon / Helium / Argon / Carbon):"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <Spinner
+                        android:id="@+id/spinnerSlotModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Chế độ tương tác trên web (Chat / Giao nhiệm vụ / Canvas):"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 

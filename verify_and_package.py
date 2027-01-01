@@ -81,7 +81,7 @@ def check_embedded_js() -> None:
         fail("No embedded JS blocks found in AiWebBridge.kt")
 
     for idx, js in enumerate(blocks):
-        sanitized = js.replace("$escapedPrompt", '"test prompt"').replace("$stableMs", "5000")
+        sanitized = js.replace("$escapedPrompt", '"test prompt"').replace("$stableMs", "5000").replace("$modelKw", '"Neon"').replace("$modeKws", '"task|nhiệm vụ"')
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
             tf.write(sanitized)
             tmp_path = tf.name

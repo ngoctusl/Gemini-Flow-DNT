@@ -61,7 +61,7 @@ class OrchestratorEngine(
         val cycles = ArrayList<LoopCycleCard>()
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Đa-AI (v1.0.4)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.7)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -84,7 +84,7 @@ class OrchestratorEngine(
                 coroutineScope {
                     prefs.getActiveSlots().map { slot ->
                         val cfg = prefs.getSlotConfig(slot)
-                        async { bridge.openFreshNewChat(slot, cfg.url, cfg.webMode) }
+                        async { bridge.openFreshNewChat(slot, cfg.url, cfg.geminiModel, cfg.webMode) }
                     }.awaitAll()
                 }
                 if (cancelled) return
@@ -99,9 +99,11 @@ class OrchestratorEngine(
                     val otherSlots = prefs.getActiveSlots().filter { it != coderSlot }
                     val resetJobs = otherSlots.map { slot ->
                         val cfg = prefs.getSlotConfig(slot)
-                        async { bridge.openFreshNewChat(slot, cfg.url, cfg.webMode) }
+                        async { bridge.openFreshNewChat(slot, cfg.url, cfg.geminiModel, cfg.webMode) }
                     }
                     val summaryJob = async {
+                        val coderCfg = prefs.getSlotConfig(coderSlot)
+                        bridge.applyPreferredModelAndMode(coderSlot, coderCfg.geminiModel, coderCfg.webMode)
                         bridge.sendPromptAndWait(coderSlot, buildAutoSummaryPrompt(), prefs.stableSeconds)
                     }
                     resetJobs.awaitAll()

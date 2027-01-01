@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.dnt.aiorchestrator.model.AiProviderPreset
 import com.dnt.aiorchestrator.model.AiSlot
+import com.dnt.aiorchestrator.model.PreferredGeminiModel
 import com.dnt.aiorchestrator.model.PreferredWebMode
 import com.dnt.aiorchestrator.model.SlotProfileConfig
 import com.dnt.aiorchestrator.model.SlotWorkStyle
@@ -104,13 +105,21 @@ class PrefsManager(context: Context) {
         val styleName = prefs.getString("style_slot_${slot.index}", defaultStyle.name) ?: defaultStyle.name
         val style = SlotWorkStyle.entries.firstOrNull { it.name == styleName } ?: defaultStyle
 
-        val modeName = prefs.getString("webmode_slot_${slot.index}", PreferredWebMode.DEFAULT.name) ?: PreferredWebMode.DEFAULT.name
-        val webMode = PreferredWebMode.entries.firstOrNull { it.name == modeName } ?: PreferredWebMode.DEFAULT
+        val modelName = prefs.getString("model_slot_${slot.index}", PreferredGeminiModel.NEON.name)
+            ?: PreferredGeminiModel.NEON.name
+        val geminiModel = PreferredGeminiModel.entries.firstOrNull { it.name == modelName }
+            ?: PreferredGeminiModel.NEON
+
+        val modeName = prefs.getString("webmode_slot_${slot.index}", PreferredWebMode.DEFAULT.name)
+            ?: PreferredWebMode.DEFAULT.name
+        val webMode = PreferredWebMode.entries.firstOrNull { it.name == modeName }
+            ?: PreferredWebMode.DEFAULT
 
         val note = prefs.getString("note_slot_${slot.index}", "") ?: ""
         return SlotProfileConfig(
             url = getUrlForSlot(slot),
             workStyle = style,
+            geminiModel = geminiModel,
             webMode = webMode,
             customNote = note
         )
@@ -120,6 +129,7 @@ class PrefsManager(context: Context) {
         setUrlForSlot(slot, config.url)
         prefs.edit()
             .putString("style_slot_${slot.index}", config.workStyle.name)
+            .putString("model_slot_${slot.index}", config.geminiModel.name)
             .putString("webmode_slot_${slot.index}", config.webMode.name)
             .putString("note_slot_${slot.index}", config.customNote.trim())
             .apply()
