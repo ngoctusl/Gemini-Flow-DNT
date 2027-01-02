@@ -95,6 +95,15 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var logRefreshScheduled: Boolean = false
     private var pipelineJob: Job? = null
+    private var etaTickerJob: Job? = null
+    private var runStartMs: Long = 0L
+    private var lastRoundFinishMs: Long = 0L
+    private var completedRoundsThisRun: Int = 0
+    private val roundDurationsMs = ArrayList<Long>()
+    private var currentPhaseTitle: String = ""
+    private var currentPhaseProgress: Int = 0
+    private var isPipelineRunning: Boolean = false
+    private var resumeStartCycleOffset: Int = 0
     private val attachedInputs = ArrayList<ProcessedInputFile>()
 
     private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -134,11 +143,14 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var btnCycleMinus: Button
     private lateinit var etStudioMaxCycles: EditText
     private lateinit var btnCyclePlus: Button
+    private lateinit var tvCycleEtaEstimate: TextView
     private lateinit var cbRunFullCycles: CheckBox
     private lateinit var btnStartAuto: Button
+    private lateinit var btnAddRoundsLive: Button
     private lateinit var btnStopAuto: Button
     private lateinit var tvPhaseBadge: TextView
     private lateinit var progressPipeline: ProgressBar
+    private lateinit var tvLiveEtaBar: TextView
     private lateinit var tvLiveStepDetail: TextView
     private lateinit var tvRoadmapPreview: TextView
     private lateinit var containerCycleCards: LinearLayout
@@ -251,6 +263,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         btnCycleMinus = findViewById(R.id.btnCycleMinus)
         etStudioMaxCycles = findViewById(R.id.etStudioMaxCycles)
         btnCyclePlus = findViewById(R.id.btnCyclePlus)
+        tvCycleEtaEstimate = findViewById(R.id.tvCycleEtaEstimate)
         cbRunFullCycles = findViewById(R.id.cbRunFullCycles)
 
         etProjectRules.setText(prefs.lastProjectRules)
@@ -273,9 +286,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
 
         btnStartAuto = findViewById(R.id.btnStartAuto)
+        btnAddRoundsLive = findViewById(R.id.btnAddRoundsLive)
         btnStopAuto = findViewById(R.id.btnStopAuto)
         tvPhaseBadge = findViewById(R.id.tvPhaseBadge)
         progressPipeline = findViewById(R.id.progressPipeline)
+        tvLiveEtaBar = findViewById(R.id.tvLiveEtaBar)
         tvLiveStepDetail = findViewById(R.id.tvLiveStepDetail)
         tvRoadmapPreview = findViewById(R.id.tvRoadmapPreview)
         containerCycleCards = findViewById(R.id.containerCycleCards)
@@ -391,7 +406,13 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
-                wv.visibility = if (slot == activeWebSlot) View.VISIBLE else View.INVISIBLE
+                wv.visibility = View.VISIBLE
+                val isActive = (slot == activeWebSlot)
+                wv.alpha = if (isActive) 1f else 0.01f
+                wv.translationZ = if (isActive) 10f else 0f
+                wv.isClickable = isActive
+                wv.isFocusable = isActive
+                wv.isFocusableInTouchMode = isActive
                 frameWebViewPool.addView(wv)
             }
         }
@@ -604,10 +625,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     }
 
     private fun syncMaxCyclesUi(value: Int) {
-        val v = value.coerceIn(1, 20)
+        val v = value.coerceIn(1, 50)
         prefs.maxCycles = v
         etStudioMaxCycles.setText(v.toString())
         etMaxCycles.setText(v.toString())
+        tvCycleEtaEstimate.text = "Dự kiến ~${formatDurationShort(v * 210L)}"
     }
 
     private fun switchArchiveSubTab(index: Int) {
@@ -650,6 +672,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
         btnModeNew.setOnClickListener {
             prefs.workMode = WorkMode.NEW_PROJECT
+            resumeStartCycleOffset = 0
             updateWorkModeUi()
         }
         btnModeContinue.setOnClickListener {
@@ -726,6 +749,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
 
         btnStartAuto.setOnClickListener { startAutonomousRun() }
+        btnAddRoundsLive.setOnClickListener { showAddRoundsLiveDialog() }
         btnStopAuto.setOnClickListener { stopAutonomousRun() }
 
         btnSubTabProjects.setOnClickListener {
@@ -872,9 +896,20 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     private fun switchTab(index: Int) {
         panelStudio.visibility = if (index == 0) View.VISIBLE else View.GONE
-        panelWebViews.visibility = if (index == 1) View.VISIBLE else View.INVISIBLE
         panelLogs.visibility = if (index == 2) View.VISIBLE else View.GONE
         panelSettings.visibility = if (index == 3) View.VISIBLE else View.GONE
+
+        // Keep panelWebViews ALWAYS View.VISIBLE so Chromium v159/NgZone never freezes when viewing other tabs!
+        panelWebViews.visibility = View.VISIBLE
+        val webActive = (index == 1)
+        panelWebViews.alpha = if (webActive) 1f else 0.01f
+        panelWebViews.translationZ = if (webActive) 10f else -10f
+        panelWebViews.isClickable = webActive
+        panelWebViews.isFocusable = webActive
+
+        panelStudio.translationZ = if (index == 0) 10f else 0f
+        panelLogs.translationZ = if (index == 2) 10f else 0f
+        panelSettings.translationZ = if (index == 3) 10f else 0f
 
         when (index) {
             0 -> panelStudio.bringToFront()
@@ -902,7 +937,19 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private fun selectWebSlot(slot: AiSlot) {
         activeWebSlot = slot
         for (s in prefs.getActiveSlots()) {
-            webBridge.getWebView(s)?.visibility = if (s == slot) View.VISIBLE else View.INVISIBLE
+            val wv = webBridge.getWebView(s) ?: continue
+            val isActive = (s == slot)
+            wv.visibility = View.VISIBLE
+            wv.alpha = if (isActive) 1f else 0.01f
+            wv.translationZ = if (isActive) 10f else 0f
+            wv.isClickable = isActive
+            wv.isFocusable = isActive
+            wv.isFocusableInTouchMode = isActive
+            if (isActive) {
+                wv.bringToFront()
+                wv.onResume()
+                wv.resumeTimers()
+            }
         }
         renderSlotButtons()
 
@@ -915,6 +962,88 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
     }
 
+    private fun showAddRoundsLiveDialog() {
+        if (!isPipelineRunning) return
+        val options = arrayOf("+1 vòng", "+3 vòng", "+5 vòng", "+10 vòng")
+        val deltas = intArrayOf(1, 3, 5, 10)
+        AlertDialog.Builder(this)
+            .setTitle("Thêm vòng trực tiếp (không cần dừng)")
+            .setItems(options) { _, which ->
+                val delta = deltas[which]
+                val newTotal = engine.addExtraCycles(delta)
+                syncMaxCyclesUi(newTotal)
+                val displayTotal = resumeStartCycleOffset + newTotal
+                toast("Đã cộng thêm +$delta vòng (tổng mục tiêu: $displayTotal vòng)!")
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun startEtaTicker() {
+        etaTickerJob?.cancel()
+        tvLiveEtaBar.visibility = View.VISIBLE
+        etaTickerJob = lifecycleScope.launch {
+            val clockFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+            while (isPipelineRunning) {
+                val now = System.currentTimeMillis()
+                val elapsedSec = ((now - runStartMs) / 1000L).coerceAtLeast(0L)
+                val avgRoundSec = if (roundDurationsMs.isNotEmpty()) {
+                    (roundDurationsMs.average() / 1000.0).toLong().coerceIn(60L, 900L)
+                } else {
+                    210L
+                }
+                val totalPlanned = engine.getDynamicMaxCycles().coerceAtLeast(1)
+                val remainingRounds = (totalPlanned - completedRoundsThisRun).coerceAtLeast(0)
+                val currentRoundElapsed = ((now - lastRoundFinishMs) / 1000L).coerceAtLeast(0L)
+                val estRemainingSec = if (remainingRounds <= 0) {
+                    0L
+                } else {
+                    ((remainingRounds - 1) * avgRoundSec) + (avgRoundSec - currentRoundElapsed).coerceAtLeast(25L)
+                }
+                val finishClock = clockFmt.format(Date(now + estRemainingSec * 1000L))
+                val etaText = if (estRemainingSec > 0L) {
+                    "⏱ Đã chạy ${formatElapsedClock(elapsedSec)} • Còn ~${formatDurationShort(estRemainingSec)} (dự kiến xong ~$finishClock)"
+                } else {
+                    "⏱ Đã chạy ${formatElapsedClock(elapsedSec)} • Đang hoàn tất vòng cuối..."
+                }
+                tvLiveEtaBar.text = etaText
+                if (currentPhaseTitle.isNotBlank()) {
+                    val remShort = if (estRemainingSec > 0L) " • Còn ~${formatDurationShort(estRemainingSec)}" else ""
+                    tvHeaderStatus.text = "● $currentPhaseTitle • $currentPhaseProgress%$remShort"
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun stopEtaTicker() {
+        isPipelineRunning = false
+        etaTickerJob?.cancel()
+        etaTickerJob = null
+    }
+
+    private fun formatElapsedClock(totalSec: Long): String {
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) {
+            String.format(Locale.US, "%dh%02dp%02ds", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
+    }
+
+    private fun formatDurationShort(totalSec: Long): String {
+        val mins = ((totalSec + 30L) / 60L).coerceAtLeast(1L)
+        return if (mins >= 60L) {
+            val h = mins / 60L
+            val m = mins % 60L
+            if (m == 0L) "${h}g" else "${h}g${m}p"
+        } else {
+            "${mins}p"
+        }
+    }
+
     private fun startAutonomousRun() {
         val goal = etMasterGoal.text.toString().trim()
         if (goal.isEmpty()) {
@@ -923,11 +1052,21 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
         btnStartAuto.isEnabled = false
         btnStopAuto.isEnabled = true
+        btnAddRoundsLive.visibility = View.VISIBLE
         tvRoadmapPreview.visibility = View.GONE
         tvRoadmapPreview.text = ""
         containerCycleCards.removeAllViews()
 
         val mode = prefs.workMode
+        val startOffset = if (mode == WorkMode.CONTINUE_EXISTING) resumeStartCycleOffset else 0
+        runStartMs = System.currentTimeMillis()
+        lastRoundFinishMs = runStartMs
+        completedRoundsThisRun = 0
+        roundDurationsMs.clear()
+        currentPhaseTitle = "KHỞI ĐỘNG"
+        currentPhaseProgress = 0
+        isPipelineRunning = true
+
         OrchestratorForegroundService.startOrUpdate(
             this,
             "Đang chạy vòng lặp Đa-AI (${prefs.getManagerSlot().shortLabel} → Chuyên gia → ${prefs.getCoderSlot().shortLabel})..."
@@ -939,19 +1078,33 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         val rules = etProjectRules.text.toString().trim()
         prefs.lastProjectRules = rules
         val inputsSnapshot = attachedInputs.toList()
+        startEtaTicker()
         pipelineJob = lifecycleScope.launch {
-            engine.runHubAndSpokeLoop(mode = mode, masterGoal = goal, projectRules = rules, attachedInputs = inputsSnapshot)
-            btnStartAuto.isEnabled = true
-            btnStopAuto.isEnabled = false
-            OrchestratorForegroundService.stop(this@MainActivity)
+            try {
+                engine.runHubAndSpokeLoop(
+                    mode = mode,
+                    masterGoal = goal,
+                    projectRules = rules,
+                    attachedInputs = inputsSnapshot,
+                    startCycleOffset = startOffset
+                )
+            } finally {
+                stopEtaTicker()
+                btnStartAuto.isEnabled = true
+                btnStopAuto.isEnabled = false
+                btnAddRoundsLive.visibility = View.GONE
+                OrchestratorForegroundService.stop(this@MainActivity)
+            }
         }
     }
 
     private fun stopAutonomousRun() {
+        stopEtaTicker()
         engine.stop()
         pipelineJob?.cancel()
         btnStartAuto.isEnabled = true
         btnStopAuto.isEnabled = false
+        btnAddRoundsLive.visibility = View.GONE
         OrchestratorForegroundService.stop(this)
         updatePhaseBadgeStyle("ĐÃ DỪNG", Color.parseColor("#DC2626"), Color.parseColor("#FEF2F2"))
         tvLiveStepDetail.text = "Đã dừng vòng lặp điều phối theo yêu cầu."
@@ -1029,9 +1182,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                                     restoredCount++
                                 }
                             }
+                            resumeStartCycleOffset = p.cyclesCompleted.coerceAtLeast(0)
                             updateWorkModeUi()
                             switchTab(0)
-                            toast("Đã nạp dự án & khôi phục $restoredCount link chat AI!")
+                            toast("Đã nạp dự án (đã xong ${p.cyclesCompleted} vòng) & mở lại $restoredCount link AI! Bấm Chạy để nối tiếp từ Vòng ${p.cyclesCompleted + 1}.")
                         }
                         .setNeutralButton("Xóa") { _, _ ->
                             projectStore.deleteById(p.id)
@@ -1383,9 +1537,13 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 textColor = if (isDone) Color.parseColor("#059669") else ContextCompat.getColor(this, R.color.primary),
                 bgColor = if (isDone) Color.parseColor("#ECFDF5") else Color.parseColor("#EEF2FF")
             )
+            currentPhaseTitle = phaseLabel
+            currentPhaseProgress = progress
             progressPipeline.progress = progress
             tvLiveStepDetail.text = detail
-            tvHeaderStatus.text = "● $phaseLabel • $progress%"
+            if (!isPipelineRunning) {
+                tvHeaderStatus.text = "● $phaseLabel • $progress%"
+            }
             OrchestratorForegroundService.startOrUpdate(this, "$phaseLabel: $detail", progress)
         }
     }
@@ -1564,6 +1722,13 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     override fun onRoundCompleted(cycle: Int, maxCycles: Int, humanSummary: String) {
         runOnUiThread {
+            val now = System.currentTimeMillis()
+            val dur = (now - lastRoundFinishMs).coerceIn(20_000L, 1_800_000L)
+            roundDurationsMs.add(dur)
+            if (roundDurationsMs.size > 6) roundDurationsMs.removeAt(0)
+            lastRoundFinishMs = now
+            completedRoundsThisRun++
+            resumeStartCycleOffset = cycle
             OrchestratorForegroundService.pushRoundNotification(this, cycle, maxCycles, humanSummary)
         }
     }

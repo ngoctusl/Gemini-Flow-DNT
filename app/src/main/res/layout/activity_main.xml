@@ -54,7 +54,7 @@
             android:paddingEnd="11dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="v1.0.28"
+            android:text="v1.0.36"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -66,14 +66,18 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- TAB 2: MULTI-AI WEBVIEWS HUB (INVISIBLE when hidden so JS stays alive) -->
+        <!-- TAB 2: MULTI-AI WEBVIEWS HUB (ALWAYS VISIBLE with alpha=0.01 behind opaque tabs so Chromium v159/NgZone never freezes) -->
         <LinearLayout
             android:id="@+id/panelWebViews"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:background="@color/white"
-            android:visibility="invisible">
+            android:visibility="visible"
+            android:alpha="0.01"
+            android:translationZ="-10dp"
+            android:clickable="false"
+            android:focusable="false">
 
             <!-- Dark Top Pill Strip with Pinned +/- AI Controls -->
             <LinearLayout
@@ -222,6 +226,9 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/bg_page"
+            android:clickable="true"
+            android:focusable="true"
+            android:translationZ="10dp"
             android:clipToPadding="false"
             android:fillViewport="true">
 
@@ -457,6 +464,16 @@
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
+                        <TextView
+                            android:id="@+id/tvCycleEtaEstimate"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="~18p"
+                            android:textColor="@color/text_muted"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
                         <View
                             android:layout_width="0dp"
                             android:layout_height="1dp"
@@ -541,16 +558,34 @@
                             android:textStyle="bold" />
 
                         <Button
+                            android:id="@+id/btnAddRoundsLive"
+                            android:layout_width="wrap_content"
+                            android:layout_height="46dp"
+                            android:layout_marginStart="6dp"
+                            android:backgroundTint="#0EA5E9"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:text="+ Vòng"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                        <Button
                             android:id="@+id/btnStopAuto"
                             android:layout_width="wrap_content"
                             android:layout_height="46dp"
-                            android:layout_marginStart="8dp"
+                            android:layout_marginStart="6dp"
                             android:backgroundTint="@color/danger"
                             android:enabled="false"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
-                            android:paddingStart="16dp"
-                            android:paddingEnd="16dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="Dừng"
                             android:textAllCaps="false"
                             android:textSize="13sp"
@@ -607,6 +642,17 @@
                         android:progressDrawable="@drawable/bg_progress" />
 
                     <TextView
+                        android:id="@+id/tvLiveEtaBar"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text=""
+                        android:textColor="@color/primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <TextView
                         android:id="@+id/tvLiveStepDetail"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -645,6 +691,8 @@
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:background="@color/bg_page"
+            android:clickable="true"
+            android:focusable="true"
             android:padding="12dp"
             android:visibility="gone">
 

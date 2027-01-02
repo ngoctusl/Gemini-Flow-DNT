@@ -1131,8 +1131,8 @@ class AiWebBridge(
         pendingReplies.remove(slot)
         stopSlotTimers(slot)
         if (result == null) {
-            onLog("[${slot.shortLabel}] Hết thời gian chờ tự động (${timeoutMs / 1000}s). Đang thu kết quả hiện có...")
-            return captureLatestSyncFallback(slot)
+            onLog("[${slot.shortLabel}] Hết thời gian chờ tự động (${timeoutMs / 1000}s). Đang kiểm tra phản hồi mới...")
+            return captureNewReplyOnlyFallback(slot)
         }
         return result
     }
@@ -1155,6 +1155,30 @@ class AiWebBridge(
             wv.evaluateJavascript(buildImmediateCaptureJs(), null)
         }
         val text = withTimeoutOrNull(5000L) { deferred.await() } ?: ""
+        pendingReplies.remove(slot)
+        return text
+    }
+
+    private suspend fun captureNewReplyOnlyFallback(slot: AiSlot): String {
+        val wv = webViews[slot] ?: return ""
+        stopSlotTimers(slot)
+        val deferred = CompletableDeferred<String>()
+        pendingReplies[slot] = deferred
+        val js = """
+            (function() {
+              try {
+                if (window.__dntHasChanged && window.__dntLastObserved) {
+                  AndroidAiBridge.onResponseReady(String(window.__dntLastObserved));
+                  return;
+                }
+              } catch (e) {}
+              AndroidAiBridge.onResponseReady('');
+            })();
+        """.trimIndent()
+        mainHandler.post {
+            wv.evaluateJavascript(js, null)
+        }
+        val text = withTimeoutOrNull(4000L) { deferred.await() } ?: ""
         pendingReplies.remove(slot)
         return text
     }
@@ -1397,14 +1421,29 @@ class AiWebBridge(
                 function findSendButton() {
                   var list = [
                     'button.send-button',
+                    'button[aria-label*="Send message"]',
+                    'button[aria-label*="Gửi tin nhắn"]',
                     'button[aria-label*="Send"]',
                     'button[aria-label*="Gửi"]',
                     'button[data-testid="send-button"]',
+                    'button[aria-label*="Submit"]',
                     'button[type="submit"]'
                   ];
                   for (var i = 0; i < list.length; i++) {
-                    var btn = document.querySelector(list[i]);
-                    if (btn && !btn.disabled && btn.offsetParent !== null) return btn;
+                    var nodes = document.querySelectorAll(list[i]);
+                    for (var j = 0; j < nodes.length; j++) {
+                      var btn = nodes[j];
+                      if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true' && isVisible(btn)) {
+                        return btn;
+                      }
+                    }
+                  }
+                  var icons = document.querySelectorAll('mat-icon[fonticon="send"], mat-icon[data-mat-icon-name="send"]');
+                  for (var k = 0; k < icons.length; k++) {
+                    var pbtn = icons[k].closest('button, [role="button"]');
+                    if (pbtn && !pbtn.disabled && pbtn.getAttribute('aria-disabled') !== 'true' && isVisible(pbtn)) {
+                      return pbtn;
+                    }
                   }
                   return null;
                 }
@@ -1431,8 +1470,12 @@ class AiWebBridge(
                 var baselineCount = 0;
                 var activeInput = null;
                 var sendReadyTs = 0;
+                var sendAttempts = 0;
+                var postSendRetried = false;
                 var lastObserved = '';
                 var hasChanged = false;
+                window.__dntHasChanged = false;
+                window.__dntLastObserved = '';
                 var lastChangeTs = 0;
                 var startTs = 0;
                 var idleStreak = 0;
@@ -1440,17 +1483,97 @@ class AiWebBridge(
                 var preWaitStart = 0;
                 var preBaselineText = '';
 
+                function dispatchQuillInputEvents(el) {
+                  if (!el) return;
+                  try { el.classList.remove('ql-blank'); } catch (e) {}
+                  try {
+                    el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: promptText.slice(0, 120) }));
+                  } catch (e) {
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  }
+                  el.dispatchEvent(new Event('change', { bubbles: true }));
+                  el.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true }));
+                }
+
+                function fillEditorCleanly(input, text) {
+                  input.focus();
+                  if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
+                    var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+                    if (setter && setter.set) { setter.set.call(input, text); }
+                    else { input.value = text; }
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                    return;
+                  }
+                  // Quill / ProseMirror contenteditable: prefer execCommand('insertText') so Angular/NgZone enables Send button!
+                  var inserted = false;
+                  try {
+                    var sel = window.getSelection();
+                    var range = document.createRange();
+                    range.selectNodeContents(input);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    inserted = document.execCommand('insertText', false, text);
+                  } catch (e) {
+                    inserted = false;
+                  }
+                  var curLen = (input.innerText || input.textContent || '').trim().length;
+                  if (!inserted || curLen < Math.min(text.trim().length, 16)) {
+                    input.innerHTML = '';
+                    var lines = text.split('\n');
+                    for (var li = 0; li < lines.length; li++) {
+                      var pNode = document.createElement('p');
+                      if (lines[li].length > 0) {
+                        pNode.textContent = lines[li];
+                      } else {
+                        pNode.appendChild(document.createElement('br'));
+                      }
+                      input.appendChild(pNode);
+                    }
+                  }
+                  dispatchQuillInputEvents(input);
+                }
+
+                function fireEnterKey(el) {
+                  if (!el) return;
+                  el.focus();
+                  var opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+                  el.dispatchEvent(new KeyboardEvent('keydown', opts));
+                  el.dispatchEvent(new KeyboardEvent('keypress', opts));
+                  el.dispatchEvent(new KeyboardEvent('keyup', opts));
+                }
+
                 function doPollTick() {
                   if (isStaleRun() || phase !== 'POLLING') return;
                   var current = getLatestReplyText();
                   var generating = isStillGenerating();
                   var curCount = getReplyCount();
                   var elapsedSinceSend = Date.now() - startTs;
+
+                  // Post-click safety net: if after 3.2s the prompt is still sitting unsent in input box, retry Send once!
+                  if (!postSendRetried && !hasChanged && !generating && curCount <= baselineCount && elapsedSinceSend >= 3200 && activeInput) {
+                    var stillInBox = (activeInput.value || activeInput.innerText || '').trim();
+                    if (stillInBox.length >= Math.min(promptText.trim().length, 20)) {
+                      postSendRetried = true;
+                      dispatchQuillInputEvents(activeInput);
+                      var retryBtn = findSendButton();
+                      if (retryBtn) {
+                        retryBtn.click();
+                        AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Ô nhập chưa gửi đi — đã tự bấm lại nút Gửi.');
+                      } else {
+                        fireEnterKey(activeInput);
+                        AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Ô nhập chưa gửi đi — đã tự thử gửi lại bằng Enter.');
+                      }
+                    }
+                  }
+
                   var isNewTurn = (curCount > baselineCount) || (elapsedSinceSend >= 3500 && current !== baselineText);
                   if (current.length > 0 && isNewTurn) {
                     if (current !== lastObserved || !hasChanged) {
                       lastObserved = current;
                       hasChanged = true;
+                      window.__dntHasChanged = true;
+                      window.__dntLastObserved = current;
                       lastChangeTs = Date.now();
                     }
                   }
@@ -1476,24 +1599,22 @@ class AiWebBridge(
                   } else if (Date.now() - startTs > maxWaitMs) {
                     phase = 'DONE';
                     cleanupMyTimers();
-                    AndroidAiBridge.onStatusWithRun(myRunId, 'Chạm trần chờ (' + Math.round(maxWaitMs / 1000) + 's), đang thu kết quả hiện có.');
-                    AndroidAiBridge.onResponseReadyWithRun(myRunId, lastObserved || '');
+                    var finalOut = hasChanged ? lastObserved : '';
+                    AndroidAiBridge.onStatusWithRun(
+                      myRunId,
+                      'Chạm trần chờ (' + Math.round(maxWaitMs / 1000) + 's), ' +
+                        (hasChanged ? ('thu kết quả mới (' + finalOut.length + ' ký tự).') : 'chưa có phản hồi mới nào (trả rỗng để tự thử lại).')
+                    );
+                    AndroidAiBridge.onResponseReadyWithRun(myRunId, finalOut);
                   }
                 }
 
-                function doSendClick() {
-                  if (isStaleRun() || phase !== 'WAIT_SEND') return;
+                function startPollingPhase() {
                   phase = 'POLLING';
-                  var sendBtn = findSendButton();
-                  if (sendBtn) {
-                    sendBtn.click();
-                    AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + (activeInput ? activeInput.tagName : 'INPUT') + '> & bấm Gửi (baselineReplies=' + baselineCount + ').');
-                  } else if (activeInput) {
-                    activeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-                    AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + activeInput.tagName + '> & gửi bằng Enter (baselineReplies=' + baselineCount + ').');
-                  }
                   lastObserved = baselineText;
                   hasChanged = false;
+                  window.__dntHasChanged = false;
+                  window.__dntLastObserved = '';
                   lastChangeTs = Date.now();
                   startTs = Date.now();
                   idleStreak = 0;
@@ -1501,6 +1622,31 @@ class AiWebBridge(
                   var myPollTimer = setInterval(doPollTick, 1200);
                   window.__dntPollTimer = myPollTimer;
                   window.__dntActiveTimers.push(myPollTimer);
+                }
+
+                function doSendClick() {
+                  if (isStaleRun() || phase !== 'WAIT_SEND') return;
+                  sendAttempts++;
+                  var sendBtn = findSendButton();
+                  if (sendBtn) {
+                    sendBtn.click();
+                    AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + (activeInput ? activeInput.tagName : 'INPUT') + '> & bấm Gửi (lần ' + sendAttempts + ', baselineReplies=' + baselineCount + ').');
+                    startPollingPhase();
+                    return;
+                  }
+                  if (sendAttempts < 3 && activeInput) {
+                    // Nudge Quill/Angular to enable the Send button and retry in 1.2s
+                    dispatchQuillInputEvents(activeInput);
+                    sendReadyTs = Date.now() + 1150;
+                    var retryTimer = setTimeout(doSendClick, 1200);
+                    window.__dntActiveTimers.push(retryTimer);
+                    return;
+                  }
+                  if (activeInput) {
+                    fireEnterKey(activeInput);
+                    AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + activeInput.tagName + '> & gửi bằng Enter sau ' + sendAttempts + ' lần tìm nút (baselineReplies=' + baselineCount + ').');
+                  }
+                  startPollingPhase();
                 }
 
                 function injectAndWatch() {
@@ -1516,19 +1662,12 @@ class AiWebBridge(
                     return;
                   }
                   activeInput = input;
-                  input.focus();
-                  if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
-                    var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
-                    if (setter && setter.set) { setter.set.call(input, promptText); }
-                    else { input.value = promptText; }
-                    input.dispatchEvent(new Event('input', { bubbles: true }));
-                  } else {
-                    input.innerText = promptText;
-                    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: promptText }));
-                  }
+                  sendAttempts = 0;
+                  postSendRetried = false;
+                  fillEditorCleanly(input, promptText);
                   phase = 'WAIT_SEND';
-                  sendReadyTs = Date.now() + 650;
-                  var mySendTimer = setTimeout(doSendClick, 700);
+                  sendReadyTs = Date.now() + 750;
+                  var mySendTimer = setTimeout(doSendClick, 800);
                   window.__dntActiveTimers.push(mySendTimer);
                 }
 

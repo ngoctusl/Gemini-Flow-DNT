@@ -44,9 +44,26 @@ class OrchestratorEngine(
     @Volatile
     private var cancelled = false
 
+    private val dynamicMaxCycles = AtomicInteger(5)
+
+    @Volatile
+    private var currentStartOffset: Int = 0
+
     private var lastReport: String = ""
 
     fun getLastReport(): String = lastReport
+
+    fun getDynamicMaxCycles(): Int = dynamicMaxCycles.get()
+
+    fun addExtraCycles(delta: Int): Int {
+        val add = delta.coerceIn(1, 20)
+        val cur = dynamicMaxCycles.get()
+        val next = (cur + add).coerceAtMost(50)
+        dynamicMaxCycles.set(next)
+        val displayTotal = currentStartOffset + next
+        listener.onLog("[ĐIỀU PHỐI] Đã cộng thêm +${next - cur} vòng trực tiếp (tổng mục tiêu mới: $displayTotal vòng)!")
+        return next
+    }
 
     fun stop() {
         cancelled = true
@@ -57,13 +74,16 @@ class OrchestratorEngine(
         mode: WorkMode,
         masterGoal: String,
         projectRules: String = "",
-        attachedInputs: List<ProcessedInputFile> = emptyList()
+        attachedInputs: List<ProcessedInputFile> = emptyList(),
+        startCycleOffset: Int = 0
     ) {
         cancelled = false
+        currentStartOffset = startCycleOffset.coerceAtLeast(0)
         val managerSlot = prefs.getManagerSlot()
         val coderSlot = prefs.getCoderSlot()
         var specialists = prefs.getSpecialistSlots()
-        val maxCycles = prefs.maxCycles
+        val initialMaxCycles = prefs.maxCycles.coerceIn(1, 50)
+        dynamicMaxCycles.set(initialMaxCycles)
         val runFullCycles = prefs.runFullCycles
         val autoTracks = listOf(
             "Rà soát & vá lỗi logic nghiệp vụ, dữ liệu, đồng bộ trạng thái và xử lý ngoại lệ",
@@ -84,7 +104,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.35)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.36)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -257,11 +277,11 @@ class OrchestratorEngine(
 
             // ==================== STEP 0.5: MASTER BLUEPRINT & STAGED ROADMAP ====================
             listener.onPhaseChanged(
-                "LẬP LỘ TRÌNH $maxCycles GIAI ĐOẠN",
+                "LẬP LỘ TRÌNH $initialMaxCycles GIAI ĐOẠN",
                 10,
-                "${managerSlot.shortLabel} đang thiết kế kiến trúc tổng thể & chia nhỏ thành $maxCycles giai đoạn..."
+                "${managerSlot.shortLabel} đang thiết kế kiến trúc tổng thể & chia nhỏ thành $initialMaxCycles giai đoạn..."
             )
-            listener.onLog("=== BƯỚC 0.5: ${managerSlot.shortLabel} LẬP BẢN THIẾT KẾ & LỘ TRÌNH $maxCycles GIAI ĐOẠN ===")
+            listener.onLog("=== BƯỚC 0.5: ${managerSlot.shortLabel} LẬP BẢN THIẾT KẾ & LỘ TRÌNH $initialMaxCycles GIAI ĐOẠN ===")
             val primaryInputFile = attachedInputs.firstOrNull { it.kind == "HAR" }?.storedFile
                 ?: attachedInputs.firstOrNull { it.kind != "IMAGE" }?.storedFile
                 ?: attachedInputs.firstOrNull()?.storedFile
@@ -288,7 +308,7 @@ class OrchestratorEngine(
             } else ""
             val roadmapPrompt = buildMasterRoadmapPrompt(
                 mode = mode,
-                maxCycles = maxCycles,
+                initialMaxCycles = initialMaxCycles,
                 masterGoal = masterGoal,
                 projectRules = projectRules,
                 latestCoderData = (latestCoderData + attachedInputContextBlock + webMapContextBlock).trim()
@@ -301,7 +321,7 @@ class OrchestratorEngine(
                 attachFile = primaryInputFile ?: imageInputFile
             )
             if (cancelled) return
-            val parsedPlan = parseMasterRoadmap(roadmapReply, mode, maxCycles, masterGoal)
+            val parsedPlan = parseMasterRoadmap(roadmapReply, mode, initialMaxCycles, masterGoal)
             architectureBlueprint = parsedPlan.first
             roadmapStages.clear()
             roadmapStages.addAll(parsedPlan.second)
@@ -330,10 +350,35 @@ class OrchestratorEngine(
             var completedCycles = 0
             var antiRepeatWarning = ""
 
-            for (cycle in 1..maxCycles) {
+            var localCycle = 0
+            while (localCycle < dynamicMaxCycles.get()) {
+                localCycle++
                 if (cancelled) return
+                val maxCycles = dynamicMaxCycles.get()
+                val cycle = localCycle
+                val displayCycle = currentStartOffset + localCycle
+                val displayMaxCycles = currentStartOffset + maxCycles
                 val cycleStartMs = System.currentTimeMillis()
-                val baseProgress = 12 + (((cycle - 1) * 84) / maxCycles)
+                val baseProgress = 12 + (((localCycle - 1) * 84) / maxCycles)
+
+                // If user clicked "+ Vòng" mid-run, dynamically extend roadmapStages so new rounds have clear goals
+                while (roadmapStages.size < maxCycles) {
+                    val idx = roadmapStages.size + 1
+                    val phase = when {
+                        idx == maxCycles -> "FINAL_QA"
+                        idx % 2 == 0 -> "TEST_FIX"
+                        else -> "UPGRADE_POLISH"
+                    }
+                    roadmapStages.add(
+                        RoadmapStage(
+                            stageNumber = currentStartOffset + idx,
+                            phase = phase,
+                            title = autoTracks[(idx - 1) % autoTracks.size],
+                            acceptanceCriteria = "Code sạch, giữ nguyên tính năng cũ, tối ưu trải nghiệm & vá triệt để lỗi"
+                        )
+                    )
+                    listener.onRoadmapUpdated(architectureBlueprint, roadmapStages.toList())
+                }
 
                 // Smart Context Reset: refresh Specialist chats every 3 rounds to prevent context bloat
                 if (mode == WorkMode.NEW_PROJECT && cycle > 1 && (cycle - 1) % 3 == 0 && specialists.isNotEmpty()) {
@@ -353,7 +398,7 @@ class OrchestratorEngine(
                 }
 
                 val cycleCard = LoopCycleCard(
-                    cycleNumber = cycle,
+                    cycleNumber = displayCycle,
                     goal = "Đang chờ ${managerSlot.shortLabel} đánh giá & phân mảng cho ${specialists.size} Chuyên gia...",
                     specialistRoles = emptyList(),
                     stage = CycleStage.DISPATCHING
@@ -361,11 +406,11 @@ class OrchestratorEngine(
                 cycles.add(cycleCard)
                 listener.onCyclesUpdated(cycles.toList())
                 listener.onPhaseChanged(
-                    "VÒNG $cycle/$maxCycles: PHÂN VIỆC",
+                    "VÒNG $displayCycle/$displayMaxCycles: PHÂN VIỆC",
                     baseProgress,
                     "${managerSlot.shortLabel} đang chia việc cho các Chuyên gia..."
                 )
-                listener.onLog("=== VÒNG $cycle/$maxCycles: ${managerSlot.shortLabel} PHÂN VIỆC ===")
+                listener.onLog("=== VÒNG $displayCycle/$displayMaxCycles: ${managerSlot.shortLabel} PHÂN VIỆC ===")
 
                 val currentStage = roadmapStages.getOrNull(cycle - 1) ?: RoadmapStage(
                     stageNumber = cycle,
@@ -549,7 +594,7 @@ class OrchestratorEngine(
                 listener.onCyclesUpdated(cycles.toList())
 
                 listener.onPhaseChanged(
-                    "VÒNG $cycle: ${activeAssignments.size} CHUYÊN GIA",
+                    "VÒNG $displayCycle/$displayMaxCycles: ${activeAssignments.size} CHUYÊN GIA",
                     (baseProgress + 20 / maxCycles).coerceAtMost(95),
                     "Đang chạy song song ${activeAssignments.size} AI Chuyên gia" +
                         if (attachedLabel.isNotEmpty()) " (đính kèm $attachedLabel)..." else "..."
@@ -566,7 +611,7 @@ class OrchestratorEngine(
                 cycles[cycles.lastIndex] = cycles.last().copy(stage = CycleStage.SYNTHESIZING)
                 listener.onCyclesUpdated(cycles.toList())
                 listener.onPhaseChanged(
-                    "VÒNG $cycle: TỔNG HỢP",
+                    "VÒNG $displayCycle/$displayMaxCycles: TỔNG HỢP",
                     (baseProgress + 45 / maxCycles).coerceAtMost(96),
                     "${managerSlot.shortLabel} đang tổng hợp ${specialistResults.size} báo cáo -> giao ${coderSlot.shortLabel}..."
                 )
@@ -635,7 +680,7 @@ class OrchestratorEngine(
                 cycles[cycles.lastIndex] = cycles.last().copy(stage = CycleStage.CODING)
                 listener.onCyclesUpdated(cycles.toList())
                 listener.onPhaseChanged(
-                    "VÒNG $cycle: LẬP TRÌNH",
+                    "VÒNG $displayCycle/$displayMaxCycles: LẬP TRÌNH",
                     (baseProgress + 68 / maxCycles).coerceAtMost(98),
                     "${coderSlot.shortLabel} đang thực thi code & tăng phiên bản vòng $cycle..."
                 )
@@ -720,8 +765,8 @@ class OrchestratorEngine(
                 }
 
                 val cycleElapsedSec = (System.currentTimeMillis() - cycleStartMs) / 1000L
-                listener.onLog("[PHASE] Hoàn tất Vòng $cycle/$maxCycles trong ${cycleElapsedSec}s | file=${latestCodeFile?.name ?: "chưa có"} | diff=${latestDiffReport?.humanBadge ?: "n/a"}")
-                completedCycles = cycle
+                listener.onLog("[PHASE] Hoàn tất Vòng $displayCycle/$displayMaxCycles trong ${cycleElapsedSec}s | file=${latestCodeFile?.name ?: "chưa có"} | diff=${latestDiffReport?.humanBadge ?: "n/a"}")
+                completedCycles = displayCycle
                 val humanSummary = buildHumanReadableCycleSummary(
                     cycle = cycle,
                     cycleGoal = effectiveGoal,
@@ -739,7 +784,7 @@ class OrchestratorEngine(
                     attachedFileName = latestCodeFile?.name ?: ""
                 )
                 listener.onCyclesUpdated(cycles.toList())
-                listener.onRoundCompleted(cycle, maxCycles, humanSummary)
+                listener.onRoundCompleted(displayCycle, displayMaxCycles, humanSummary)
 
                 report.append("## Vòng $cycle: $effectiveGoal\n")
                 report.append("**Tóm tắt dễ hiểu:** $humanSummary\n\n")
@@ -756,7 +801,7 @@ class OrchestratorEngine(
                 }
                 saveProjectProgress(
                     projectId, shortTitle, masterGoal, mode,
-                    completedCycles, "Xong GĐ $cycle/$maxCycles",
+                    completedCycles, "Xong GĐ $displayCycle/$displayMaxCycles",
                     humanSummary.take(400),
                     roundSummaries,
                     projectRules,

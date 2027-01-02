@@ -137,8 +137,8 @@ class PrefsManager(context: Context) {
     }
 
     var maxCycles: Int
-        get() = prefs.getInt("max_cycles", 5).coerceIn(1, 20)
-        set(value) = prefs.edit().putInt("max_cycles", value.coerceIn(1, 20)).apply()
+        get() = prefs.getInt("max_cycles", 5).coerceIn(1, 50)
+        set(value) = prefs.edit().putInt("max_cycles", value.coerceIn(1, 50)).apply()
 
     var runFullCycles: Boolean
         get() = prefs.getBoolean("run_full_cycles", true)
