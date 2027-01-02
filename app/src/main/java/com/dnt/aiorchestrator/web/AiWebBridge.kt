@@ -657,7 +657,7 @@ class AiWebBridge(
         val attachDesc = if (attachFile != null && attachFile.exists()) "${attachFile.name} (${attachFile.length() / 1024} KB)" else "không"
         for (attempt in 1..totalAttempts) {
             val attemptStart = System.currentTimeMillis()
-            onLog("[AI] Gửi -> ${slot.shortLabel} (lần $attempt/$totalAttempts) | ${prompt.length} ký tự | đính kèm=$attachDesc | stable=${stableSeconds}s | timeout=${timeoutMs / 1000}s | "${promptPreview}..."")
+            onLog("[AI] Gửi -> ${slot.shortLabel} (lần $attempt/$totalAttempts) | ${prompt.length} ký tự | đính kèm=$attachDesc | stable=${stableSeconds}s | timeout=${timeoutMs / 1000}s | '${promptPreview}...'")
             if (attachFile != null && attachFile.exists()) {
                 attachFileToSlot(slot, attachFile)
                 delay(1800L)
@@ -666,7 +666,7 @@ class AiWebBridge(
             val elapsedSec = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - attemptStart) / 1000.0)
             val isErr = isErrorOrEmptyReply(reply)
             val replyPreview = reply.replace("\n", " ").replace(Regex("\\s+"), " ").trim().take(120)
-            onLog("[AI] <- ${slot.shortLabel} xong sau ${elapsedSec}s | ${reply.length} ký tự | lỗi=$isErr | "${replyPreview}"")
+            onLog("[AI] <- ${slot.shortLabel} xong sau ${elapsedSec}s | ${reply.length} ký tự | lỗi=$isErr | '${replyPreview}'")
             lastReply = reply
             if (!isErr) {
                 return reply
