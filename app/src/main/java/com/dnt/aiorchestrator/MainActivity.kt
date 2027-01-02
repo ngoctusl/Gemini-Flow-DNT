@@ -42,6 +42,7 @@ import com.dnt.aiorchestrator.model.CycleStage
 import com.dnt.aiorchestrator.model.LoopCycleCard
 import com.dnt.aiorchestrator.model.PreferredGeminiModel
 import com.dnt.aiorchestrator.model.PreferredWebMode
+import com.dnt.aiorchestrator.model.RoadmapStage
 import com.dnt.aiorchestrator.model.SlotProfileConfig
 import com.dnt.aiorchestrator.model.SlotWorkStyle
 import com.dnt.aiorchestrator.model.WorkMode
@@ -93,11 +94,16 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var tvRoleAssignmentSummary: TextView
     private lateinit var etMasterGoal: EditText
     private lateinit var etProjectRules: EditText
+    private lateinit var btnCycleMinus: Button
+    private lateinit var etStudioMaxCycles: EditText
+    private lateinit var btnCyclePlus: Button
+    private lateinit var cbRunFullCycles: CheckBox
     private lateinit var btnStartAuto: Button
     private lateinit var btnStopAuto: Button
     private lateinit var tvPhaseBadge: TextView
     private lateinit var progressPipeline: ProgressBar
     private lateinit var tvLiveStepDetail: TextView
+    private lateinit var tvRoadmapPreview: TextView
     private lateinit var containerCycleCards: LinearLayout
 
     // WebViews Hub
@@ -179,6 +185,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         tvRoleAssignmentSummary = findViewById(R.id.tvRoleAssignmentSummary)
         etMasterGoal = findViewById(R.id.etMasterGoal)
         etProjectRules = findViewById(R.id.etProjectRules)
+        btnCycleMinus = findViewById(R.id.btnCycleMinus)
+        etStudioMaxCycles = findViewById(R.id.etStudioMaxCycles)
+        btnCyclePlus = findViewById(R.id.btnCyclePlus)
+        cbRunFullCycles = findViewById(R.id.cbRunFullCycles)
         etProjectRules.setText(prefs.lastProjectRules)
         etProjectRules.setOnTouchListener { v, event ->
             v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -199,6 +209,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         tvPhaseBadge = findViewById(R.id.tvPhaseBadge)
         progressPipeline = findViewById(R.id.progressPipeline)
         tvLiveStepDetail = findViewById(R.id.tvLiveStepDetail)
+        tvRoadmapPreview = findViewById(R.id.tvRoadmapPreview)
         containerCycleCards = findViewById(R.id.containerCycleCards)
 
         containerSlotButtons = findViewById(R.id.containerSlotButtons)
@@ -274,7 +285,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
         if (prefs.activeSlotCount < AiSlot.entries.size) {
             val addBtn = Button(this).apply {
-                text = "+ Thêm Chuyên gia"
+                text = "+ Thêm AI (${prefs.activeSlotCount}/${AiSlot.entries.size})"
                 isAllCaps = false
                 textSize = 11f
                 setPadding(22, 4, 22, 4)
@@ -286,6 +297,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     96
                 )
+                lp.marginEnd = 8
                 layoutParams = lp
                 setOnClickListener {
                     prefs.activeSlotCount = prefs.activeSlotCount + 1
@@ -293,10 +305,44 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     val newSlot = prefs.getActiveSlots().last()
                     selectWebSlot(newSlot)
                     updateWorkModeUi()
-                    toast("Đã thêm ${newSlot.shortLabel} vào đội Chuyên gia (tổng ${prefs.getSpecialistSlots().size} Chuyên gia)!")
+                    toast("Đã thêm ${newSlot.shortLabel} (tổng ${prefs.activeSlotCount} AI • ${prefs.getSpecialistSlots().size} Chuyên gia)!")
                 }
             }
             containerSlotButtons.addView(addBtn)
+        }
+
+        if (prefs.activeSlotCount > 3) {
+            val removeBtn = Button(this).apply {
+                text = "- Bớt 1 AI"
+                isAllCaps = false
+                textSize = 11f
+                setPadding(18, 4, 18, 4)
+                minWidth = 0
+                minimumWidth = 0
+                setBackgroundColor(Color.parseColor("#64748B"))
+                setTextColor(Color.WHITE)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    96
+                )
+                layoutParams = lp
+                setOnClickListener {
+                    val lastSlot = prefs.getActiveSlots().last()
+                    prefs.activeSlotCount = prefs.activeSlotCount - 1
+                    webBridge.removeSlotWebView(lastSlot)?.let { wv ->
+                        frameWebViewPool.removeView(wv)
+                        wv.destroy()
+                    }
+                    if (activeWebSlot == lastSlot) {
+                        activeWebSlot = AiSlot.SLOT_1
+                    }
+                    tabWebViews.text = "Các AI (${prefs.activeSlotCount})"
+                    selectWebSlot(activeWebSlot)
+                    updateWorkModeUi()
+                    toast("Đã giảm xuống ${prefs.activeSlotCount} AI để giải phóng RAM.")
+                }
+            }
+            containerSlotButtons.addView(removeBtn)
         }
     }
 
@@ -444,9 +490,17 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     private fun loadGeneralSettingsIntoUi() {
         syncRoleSpinnersFromPrefs()
-        etMaxCycles.setText(prefs.maxCycles.toString())
+        syncMaxCyclesUi(prefs.maxCycles)
+        cbRunFullCycles.isChecked = prefs.runFullCycles
         etStableSeconds.setText(prefs.stableSeconds.toString())
         updateRoleSummaries()
+    }
+
+    private fun syncMaxCyclesUi(value: Int) {
+        val v = value.coerceIn(1, 20)
+        prefs.maxCycles = v
+        etStudioMaxCycles.setText(v.toString())
+        etMaxCycles.setText(v.toString())
     }
 
     private fun bindClickListeners() {
@@ -480,6 +534,18 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             toast("Đang thu phản hồi mới nhất từ ${activeWebSlot.shortLabel}")
         }
 
+        btnCycleMinus.setOnClickListener {
+            val cur = etStudioMaxCycles.text.toString().toIntOrNull() ?: prefs.maxCycles
+            syncMaxCyclesUi(cur - 1)
+        }
+        btnCyclePlus.setOnClickListener {
+            val cur = etStudioMaxCycles.text.toString().toIntOrNull() ?: prefs.maxCycles
+            syncMaxCyclesUi(cur + 1)
+        }
+        cbRunFullCycles.setOnCheckedChangeListener { _, isChecked ->
+            prefs.runFullCycles = isChecked
+        }
+
         btnStartAuto.setOnClickListener { startAutonomousRun() }
         btnStopAuto.setOnClickListener { stopAutonomousRun() }
 
@@ -491,7 +557,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
 
         findViewById<Button>(R.id.btnSaveGeneralSettings).setOnClickListener {
-            prefs.maxCycles = etMaxCycles.text.toString().toIntOrNull() ?: 5
+            syncMaxCyclesUi(etMaxCycles.text.toString().toIntOrNull() ?: 5)
             prefs.stableSeconds = etStableSeconds.text.toString().toIntOrNull() ?: 5
             updateWorkModeUi()
             renderSlotButtons()
@@ -650,6 +716,8 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
         btnStartAuto.isEnabled = false
         btnStopAuto.isEnabled = true
+        tvRoadmapPreview.visibility = View.GONE
+        tvRoadmapPreview.text = ""
         containerCycleCards.removeAllViews()
 
         val mode = prefs.workMode
@@ -658,6 +726,9 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             "Đang chạy vòng lặp Đa-AI (${prefs.getManagerSlot().shortLabel} → Chuyên gia → ${prefs.getCoderSlot().shortLabel})..."
         )
 
+        val chosenCycles = etStudioMaxCycles.text.toString().toIntOrNull() ?: prefs.maxCycles
+        syncMaxCyclesUi(chosenCycles)
+        prefs.runFullCycles = cbRunFullCycles.isChecked
         val rules = etProjectRules.text.toString().trim()
         prefs.lastProjectRules = rules
         pipelineJob = lifecycleScope.launch {
@@ -707,6 +778,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     val detailMsg = buildString {
                         append("Yêu cầu: ${p.masterGoal.take(300)}\n\n")
                         append("Link chat AI đã lưu: ${p.slotChatUrls.size} tài khoản\n")
+                        if (p.roadmapLines.isNotEmpty()) {
+                            append("\n--- LỘ TRÌNH GIAI ĐOẠN ---\n")
+                            for (rm in p.roadmapLines) append(rm).append("\n")
+                        }
                         if (p.roundSummaries.isNotEmpty()) {
                             append("\n--- NHẬT KÝ SỬA CHỮA TỪNG VÒNG ---\n")
                             for (rs in p.roundSummaries) {
@@ -864,6 +939,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             append("=== GEMINI FLOW - DNT DIAGNOSTIC LOG (v${updateManager.getCurrentVersionName()}) ===\n")
             append("Thời gian: $nowStr\n")
             append("Chế độ: ${if (prefs.workMode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN"}\n")
+            append("Số vòng: ${prefs.maxCycles} | Chạy đủ vòng: ${if (prefs.runFullCycles) "BẬT" else "TẮT"}\n")
             append("Đội hình (${activeSlots.size} TK): Manager=${prefs.getManagerSlot().shortLabel}, Coder=${prefs.getCoderSlot().shortLabel}, Chuyên gia=${prefs.getSpecialistSlots().joinToString(",") { it.shortLabel }}\n")
             append("Multi-Profile WebView: ${if (webBridge.isMultiProfileSupported()) "BẬT" else "KHÔNG HỖ TRỢ"}\n")
             append("--- TRẠNG THÁI TỪNG AI ---\n")
@@ -939,6 +1015,25 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             logBuilder.append("[").append(time).append("] ").append(line).append("\n")
             tvLogConsole.text = logBuilder.toString()
             scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    override fun onRoadmapUpdated(blueprintSummary: String, stages: List<RoadmapStage>) {
+        runOnUiThread {
+            if (stages.isEmpty()) {
+                tvRoadmapPreview.visibility = View.GONE
+                return@runOnUiThread
+            }
+            val doneCount = stages.count { it.completed }
+            val text = buildString {
+                append("LỘ TRÌNH TỰ ĐỘNG ($doneCount/${stages.size} giai đoạn)\n")
+                for (st in stages) {
+                    val mark = if (st.completed) "✅" else "⬜"
+                    append("$mark GĐ ${st.stageNumber} [${st.phase}]: ${st.title}\n")
+                }
+            }.trim()
+            tvRoadmapPreview.text = text
+            tvRoadmapPreview.visibility = View.VISIBLE
         }
     }
 

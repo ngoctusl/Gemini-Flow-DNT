@@ -4,6 +4,7 @@ import com.dnt.aiorchestrator.model.AiSlot
 import com.dnt.aiorchestrator.model.CycleStage
 import com.dnt.aiorchestrator.model.LoopCycleCard
 import com.dnt.aiorchestrator.model.ProjectRecord
+import com.dnt.aiorchestrator.model.RoadmapStage
 import com.dnt.aiorchestrator.model.SpecialistAssignment
 import com.dnt.aiorchestrator.model.WorkMode
 import com.dnt.aiorchestrator.storage.PrefsManager
@@ -29,6 +30,7 @@ class OrchestratorEngine(
     interface EngineListener {
         fun onPhaseChanged(phaseLabel: String, progress: Int, detail: String)
         fun onLog(line: String)
+        fun onRoadmapUpdated(blueprintSummary: String, stages: List<RoadmapStage>)
         fun onCyclesUpdated(cycles: List<LoopCycleCard>)
         fun onRoundCompleted(cycle: Int, maxCycles: Int, humanSummary: String)
         fun onProjectsUpdated()
@@ -58,6 +60,15 @@ class OrchestratorEngine(
         val coderSlot = prefs.getCoderSlot()
         val specialists = prefs.getSpecialistSlots()
         val maxCycles = prefs.maxCycles
+        val runFullCycles = prefs.runFullCycles
+        val autoTracks = listOf(
+            "Rà soát & vá lỗi logic nghiệp vụ, dữ liệu, đồng bộ trạng thái và xử lý ngoại lệ",
+            "Rà soát & sửa lỗi luồng thao tác chính, trường hợp biên (null, mạng chậm, rỗng dữ liệu)",
+            "Nâng cấp giao diện, bố cục 1 tay, cuộn mượt và thông báo trực quan",
+            "Nâng cấp hiệu năng, chạy nền ổn định, quản lý bộ nhớ và tốc độ phản hồi",
+            "Nâng cấp tính năng tiện ích giá trị cao và tự động hóa thông minh cho người dùng",
+            "Kiểm thử hồi quy toàn diện mọi nâng cấp vừa làm, vá sạch lỗi phát sinh"
+        )
 
         val projectId = "proj_${System.currentTimeMillis()}"
         val shortTitle = masterGoal.trim().lines().firstOrNull()?.take(52) ?: "Dự án AI"
@@ -65,9 +76,11 @@ class OrchestratorEngine(
         val roundSummaries = ArrayList<String>()
         val seenGoals = HashSet<String>()
         var consecutiveRepeats = 0
+        var lastRoundWasUpgrade = false
+        var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.14)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.18)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -81,6 +94,9 @@ class OrchestratorEngine(
             var previousCodeZip: File? = null
             var latestCodeFile: File? = null
             var latestDiffReport: ZipDiffReport? = null
+            var architectureBlueprint = ""
+            val roadmapStages = ArrayList<RoadmapStage>()
+            val deferredBacklog = ArrayList<String>()
 
             // ==================== STEP 0: PREPARE SESSIONS ====================
             if (mode == WorkMode.NEW_PROJECT) {
@@ -129,11 +145,61 @@ class OrchestratorEngine(
                 latestCodeFile = bridge.tryCaptureLatestFileFromReply(coderSlot)
                 if (latestCodeFile != null) {
                     listener.onLog("Đã tự thu file dự án từ ${coderSlot.shortLabel}: ${latestCodeFile.name}")
+                    if (latestCodeFile.name.endsWith(".zip", ignoreCase = true)) {
+                        latestDiffReport = ZipDiffAnalyzer.analyze(null, latestCodeFile, latestCodeFile.parentFile ?: File("."), 0)
+                        listener.onLog("[CÂY THƯ MỤC GỐC] ${latestDiffReport?.humanBadge}")
+                    }
                 }
                 listener.onLog("Đã nhận bản tóm tắt hiện trạng từ ${coderSlot.shortLabel} (${latestCoderData.length} ký tự).")
                 report.append("## 0. Hiện trạng dự án đang làm dở (từ ${coderSlot.shortLabel})\n\n")
                 report.append(latestCoderData).append("\n\n")
             }
+
+            // ==================== STEP 0.5: MASTER BLUEPRINT & STAGED ROADMAP ====================
+            listener.onPhaseChanged(
+                "LẬP LỘ TRÌNH $maxCycles GIAI ĐOẠN",
+                10,
+                "${managerSlot.shortLabel} đang thiết kế kiến trúc tổng thể & chia nhỏ thành $maxCycles giai đoạn..."
+            )
+            listener.onLog("=== BƯỚC 0.5: ${managerSlot.shortLabel} LẬP BẢN THIẾT KẾ & LỘ TRÌNH $maxCycles GIAI ĐOẠN ===")
+            val roadmapPrompt = buildMasterRoadmapPrompt(
+                mode = mode,
+                maxCycles = maxCycles,
+                masterGoal = masterGoal,
+                projectRules = projectRules,
+                latestCoderData = latestCoderData
+            )
+            val roadmapReply = bridge.sendPromptWithRetry(
+                managerSlot,
+                roadmapPrompt,
+                prefs.stableSeconds,
+                prefs.maxRetries
+            )
+            if (cancelled) return
+            val parsedPlan = parseMasterRoadmap(roadmapReply, mode, maxCycles, masterGoal)
+            architectureBlueprint = parsedPlan.first
+            roadmapStages.clear()
+            roadmapStages.addAll(parsedPlan.second)
+            listener.onRoadmapUpdated(architectureBlueprint, roadmapStages.toList())
+            listener.onLog("Đã chốt Bản thiết kế & Lộ trình ${roadmapStages.size} giai đoạn:")
+            for (st in roadmapStages) {
+                listener.onLog("  GĐ ${st.stageNumber} [${st.phase}]: ${st.title}")
+            }
+            report.append("## 0.5. Bản thiết kế Kiến trúc & Lộ trình ${roadmapStages.size} Giai đoạn\n\n")
+            if (architectureBlueprint.isNotBlank()) {
+                report.append("**Kiến trúc tổng thể:** ").append(architectureBlueprint).append("\n\n")
+            }
+            for (st in roadmapStages) {
+                report.append("- Giai đoạn ${st.stageNumber} `[${st.phase}]`: **${st.title}** — Tiêu chí đạt: ${st.acceptanceCriteria}\n")
+            }
+            report.append("\n")
+            saveProjectProgress(
+                projectId, shortTitle, masterGoal, mode,
+                0, "Đã lập lộ trình ${roadmapStages.size} giai đoạn",
+                architectureBlueprint.take(300),
+                roundSummaries, projectRules,
+                architectureBlueprint, formatRoadmapLines(roadmapStages, 0)
+            )
 
             // ==================== AUTONOMOUS HUB-AND-SPOKE LOOP ====================
             var completedCycles = 0
@@ -175,56 +241,137 @@ class OrchestratorEngine(
                 )
                 listener.onLog("=== VÒNG $cycle/$maxCycles: ${managerSlot.shortLabel} PHÂN VIỆC ===")
 
-                val dispatchPrompt = buildManagerDispatchPrompt(
-                    cycle = cycle,
-                    maxCycles = maxCycles,
-                    mode = mode,
-                    masterGoal = masterGoal,
-                    projectRules = projectRules,
-                    specialists = specialists,
-                    latestCoderData = latestCoderData,
-                    latestCodeFile = latestDiffReport?.diffTextFile ?: latestCodeFile,
-                    latestDiffReport = latestDiffReport,
-                    antiRepeatWarning = antiRepeatWarning,
-                    pastSummaries = roundSummaries
+                val currentStage = roadmapStages.getOrNull(cycle - 1) ?: RoadmapStage(
+                    stageNumber = cycle,
+                    phase = if (cycle == maxCycles) "FINAL_QA" else "FEATURE",
+                    title = autoTracks[trackCursor % autoTracks.size],
+                    acceptanceCriteria = "Code sạch, không lỗi biên dịch, giữ nguyên tính năng cũ"
                 )
-                val managerDispatchReply = bridge.sendPromptWithRetry(
-                    managerSlot,
-                    dispatchPrompt,
-                    prefs.stableSeconds,
-                    prefs.maxRetries
-                )
-                if (cancelled) return
-
-                val parsedDispatch = parseManagerDispatch(managerDispatchReply, specialists, masterGoal, cycle)
-                if (parsedDispatch.isCompleted) {
-                    val doneText = parsedDispatch.humanReport.ifBlank { parsedDispatch.finalSummary.ifBlank { "Đã hoàn tất yêu cầu." } }
-                    cycles[cycles.lastIndex] = cycleCard.copy(
-                        goal = "Đã hoàn tất 100% yêu cầu!",
-                        stage = CycleStage.COMPLETED,
-                        humanReport = doneText
-                    )
-                    listener.onCyclesUpdated(cycles.toList())
-                    listener.onLog("${managerSlot.shortLabel} xác nhận ĐÃ HOÀN TẤT ở vòng $cycle!")
-                    roundSummaries.add("Vòng $cycle (HOÀN TẤT): $doneText")
-                    report.append("## Tổng kết hoàn tất (từ ${managerSlot.shortLabel})\n\n")
-                    report.append(doneText).append("\n")
-                    saveProjectProgress(
-                        projectId, shortTitle, masterGoal, mode,
-                        completedCycles, "HOÀN TẤT",
-                        doneText.take(400),
-                        roundSummaries,
-                        projectRules
-                    )
-                    break
+                val isFinalStabilizationRound = (currentStage.phase == "FINAL_QA") || (runFullCycles && maxCycles > 1 && cycle == maxCycles)
+                val isPostUpgradeAudit = (currentStage.phase == "TEST_FIX") || (runFullCycles && lastRoundWasUpgrade && !isFinalStabilizationRound)
+                val isPlannedUpgradeRound = (currentStage.phase == "UPGRADE_POLISH") || (runFullCycles && !isFinalStabilizationRound && !isPostUpgradeAudit && cycle > 1 && (cycle % 2 == 0))
+                val roundPhaseDirective = buildString {
+                    append("GIAI ĐOẠN THEO LỘ TRÌNH ($cycle/$maxCycles) [${currentStage.phase}]: ${currentStage.title}\n")
+                    append("TIÊU CHÍ NGHIỆM THU BẮT BUỘC: ${currentStage.acceptanceCriteria}\n")
+                    if (isFinalStabilizationRound) {
+                        append("LỆNH VÒNG CUỐI: TUYỆT ĐỐI KHÔNG thêm tính năng mới rủi ro. Chỉ kiểm thử hồi quy toàn bộ ứng dụng, vá sạch mọi lỗi phát sinh và chốt bản hoàn chỉnh 100%.")
+                    } else if (isPostUpgradeAudit) {
+                        append("LỆNH SOI LỖI & KIỂM THỬ: Tập trung tìm và sửa dứt điểm mọi lỗi logic, trường hợp biên và lỗi phát sinh sau các giai đoạn trước.")
+                    } else if (currentStage.phase == "SCAFFOLD") {
+                        append("LỆNH DỰNG KHUNG NỀN: Xây dựng đầy đủ kiến trúc, cấu trúc thư mục, cấu hình build/Gradle/pubspec và khung chạy được ngay (không để hàm rỗng TODO).")
+                    }
                 }
 
-                // Duplicate-cycle guard: stop infinite loops repeating the exact same goal!
-                val normGoal = parsedDispatch.cycleGoal.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim()
+                val useTurboDirectDispatch = runFullCycles &&
+                    roadmapStages.isNotEmpty() &&
+                    antiRepeatWarning.isBlank() &&
+                    latestDiffReport?.hasTruncationRisk != true
+
+                val parsedDispatch = if (useTurboDirectDispatch) {
+                    listener.onLog("⚡ TURBO 3 CHẶNG (GĐ $cycle/$maxCycles): Bỏ qua bước chờ chia việc thừa — giao thẳng GĐ '${currentStage.title}' cho ${specialists.size} Chuyên gia chạy song song!")
+                    ParsedDispatch(
+                        isCompleted = false,
+                        finalSummary = "",
+                        cycleGoal = "GĐ $cycle [${currentStage.phase}]: ${currentStage.title}",
+                        humanReport = "Đội ${specialists.size} Chuyên gia đang phân tích song song GĐ $cycle (${currentStage.title}) theo tiêu chí: ${currentStage.acceptanceCriteria}.",
+                        assignments = buildTurboStageAssignments(
+                            specialists = specialists,
+                            stage = currentStage,
+                            masterGoal = masterGoal,
+                            architectureBlueprint = architectureBlueprint,
+                            projectFileTree = latestDiffReport?.fileTreeSummary.orEmpty(),
+                            deferredBacklog = deferredBacklog,
+                            latestCoderData = latestCoderData,
+                            cycle = cycle
+                        )
+                    )
+                } else {
+                    val dispatchPrompt = buildManagerDispatchPrompt(
+                        cycle = cycle,
+                        maxCycles = maxCycles,
+                        mode = mode,
+                        masterGoal = masterGoal,
+                        projectRules = projectRules,
+                        architectureBlueprint = architectureBlueprint,
+                        roadmapSnapshot = formatRoadmapLines(roadmapStages, cycle),
+                        deferredBacklog = deferredBacklog,
+                        runFullCycles = runFullCycles,
+                        roundPhaseDirective = roundPhaseDirective,
+                        specialists = specialists,
+                        latestCoderData = latestCoderData,
+                        latestCodeFile = latestDiffReport?.diffTextFile ?: latestCodeFile,
+                        latestDiffReport = latestDiffReport,
+                        antiRepeatWarning = antiRepeatWarning,
+                        pastSummaries = roundSummaries
+                    )
+                    val managerDispatchReply = bridge.sendPromptWithRetry(
+                        managerSlot,
+                        dispatchPrompt,
+                        prefs.stableSeconds,
+                        prefs.maxRetries
+                    )
+                    if (cancelled) return
+                    parseManagerDispatch(managerDispatchReply, specialists, masterGoal, cycle)
+                }
+                var effectiveGoal = parsedDispatch.cycleGoal
+                var effectiveHumanReport = parsedDispatch.humanReport
+                var effectiveAssignments = parsedDispatch.assignments
+                var roundWasUpgrade = isPlannedUpgradeRound
+
+                if (parsedDispatch.isCompleted) {
+                    if (!runFullCycles || cycle >= maxCycles) {
+                        val doneText = parsedDispatch.humanReport.ifBlank { parsedDispatch.finalSummary.ifBlank { "Đã hoàn tất yêu cầu." } }
+                        cycles[cycles.lastIndex] = cycleCard.copy(
+                            goal = "Đã hoàn tất 100% yêu cầu!",
+                            stage = CycleStage.COMPLETED,
+                            humanReport = doneText
+                        )
+                        listener.onCyclesUpdated(cycles.toList())
+                        listener.onLog("${managerSlot.shortLabel} xác nhận ĐÃ HOÀN TẤT ở vòng $cycle!")
+                        roundSummaries.add("Vòng $cycle (HOÀN TẤT): $doneText")
+                        report.append("## Tổng kết hoàn tất (từ ${managerSlot.shortLabel})\n\n")
+                        report.append(doneText).append("\n")
+                        saveProjectProgress(
+                            projectId, shortTitle, masterGoal, mode,
+                            completedCycles, "HOÀN TẤT",
+                            doneText.take(400),
+                            roundSummaries,
+                            projectRules
+                        )
+                        break
+                    } else {
+                        val nextTrack = autoTracks[trackCursor % autoTracks.size]
+                        trackCursor++
+                        effectiveGoal = if (lastRoundWasUpgrade) {
+                            "Soi lỗi sau nâng cấp & kiểm thử hồi quy vòng $cycle"
+                        } else {
+                            "Nâng cấp & tối ưu: $nextTrack"
+                        }
+                        roundWasUpgrade = !lastRoundWasUpgrade
+                        effectiveHumanReport = "Nhánh cũ đã sạch lỗi; tự động chuyển sang vòng $cycle/$maxCycles: $effectiveGoal."
+                        effectiveAssignments = buildFallbackAssignments(specialists, masterGoal, effectiveGoal, latestCoderData, cycle, currentStage.phase)
+                        listener.onLog("CHẾ ĐỘ CHẠY ĐỦ VÒNG ($cycle/$maxCycles): Manager báo sạch lỗi nhánh cũ -> Tự động mở rộng sang: $effectiveGoal")
+                    }
+                }
+
+                // Duplicate-cycle guard: in full-cycle mode, auto-pivot to next fresh track instead of stopping!
+                val normGoal = effectiveGoal.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim()
                 if (normGoal.isNotEmpty() && !seenGoals.add(normGoal)) {
                     consecutiveRepeats++
                     listener.onLog("CẢNH BÁO: Phát hiện mục tiêu vòng $cycle trùng vòng trước (lần $consecutiveRepeats)!")
-                    if (consecutiveRepeats >= 2) {
+                    if (runFullCycles && cycle < maxCycles) {
+                        val nextTrack = autoTracks[trackCursor % autoTracks.size]
+                        trackCursor++
+                        effectiveGoal = if (lastRoundWasUpgrade) {
+                            "Soi lỗi phát sinh sau nâng cấp & vá triệt để (vòng $cycle)"
+                        } else {
+                            "Nâng cấp mới vòng $cycle: $nextTrack"
+                        }
+                        roundWasUpgrade = !lastRoundWasUpgrade
+                        effectiveAssignments = buildFallbackAssignments(specialists, masterGoal, effectiveGoal, latestCoderData, cycle, currentStage.phase)
+                        listener.onLog("Tự động xoay sang hạng mục mới (không lặp vòng cũ): $effectiveGoal")
+                        antiRepeatWarning = "Vòng trước bị trùng mục tiêu nên hệ thống đã tự xoay sang hạng mục mới '$effectiveGoal'. Vòng tiếp theo hãy tiếp tục đổi sang hạng mục khác nữa."
+                    } else if (consecutiveRepeats >= 2) {
                         val stopMsg = "Dừng an toàn ở vòng $cycle để tránh lặp lại cùng 1 việc cũ. Kết quả vòng trước đã được lưu đầy đủ."
                         cycles[cycles.lastIndex] = cycleCard.copy(
                             goal = "Tự dừng chống lặp vòng cũ",
@@ -235,24 +382,34 @@ class OrchestratorEngine(
                         roundSummaries.add("Vòng $cycle (Dừng chống lặp): $stopMsg")
                         saveProjectProgress(projectId, shortTitle, masterGoal, mode, completedCycles, "Dừng chống lặp", stopMsg, roundSummaries, projectRules)
                         break
+                    } else {
+                        antiRepeatWarning = "CẢNH BÁO NGHIÊM TRỌNG: Bạn vừa lặp lại đúng mục tiêu cũ '$effectiveGoal'! TUYỆT ĐỐI KHÔNG lặp lại bản cũ hay hỏi lại nữa — hãy chuyển sang hạng mục mới kế tiếp."
                     }
-                    antiRepeatWarning = "CẢNH BÁO NGHIÊM TRỌNG: Bạn vừa lặp lại đúng mục tiêu cũ '${parsedDispatch.cycleGoal}'! TUYỆT ĐỐI KHÔNG lặp lại bản cũ hay hỏi lại nữa — hãy chuyển sang hạng mục mới kế tiếp, kiểm tra lỗi còn sót hoặc chốt status = \"COMPLETED\" ngay."
                 } else {
                     consecutiveRepeats = 0
                     antiRepeatWarning = ""
+                    trackCursor++
+                }
+
+                val goalLow = effectiveGoal.lowercase(Locale.US)
+                if (goalLow.contains("nâng cấp") || goalLow.contains("tính năng mới") || goalLow.contains("tối ưu")) {
+                    roundWasUpgrade = true
+                }
+                if (isFinalStabilizationRound || isPostUpgradeAudit) {
+                    roundWasUpgrade = false
                 }
 
                 // Always engage Specialists when available (no lazy 0-specialist loops!)
-                val activeAssignments = if (parsedDispatch.assignments.isNotEmpty()) {
-                    parsedDispatch.assignments
+                val activeAssignments = if (effectiveAssignments.isNotEmpty()) {
+                    effectiveAssignments
                 } else {
-                    buildFallbackAssignments(specialists, masterGoal, parsedDispatch.cycleGoal, latestCoderData, cycle)
+                    buildFallbackAssignments(specialists, masterGoal, effectiveGoal, latestCoderData, cycle, currentStage.phase)
                 }
 
                 val fileForSpecialists = latestDiffReport?.diffTextFile ?: latestCodeFile
                 val attachedLabel = fileForSpecialists?.name ?: ""
                 cycles[cycles.lastIndex] = cycleCard.copy(
-                    goal = parsedDispatch.cycleGoal,
+                    goal = effectiveGoal,
                     specialistRoles = activeAssignments.map { "${it.slot.shortLabel}: ${it.domainRole}" },
                     stage = CycleStage.SPECIALISTS_RUNNING,
                     attachedFileName = attachedLabel
@@ -304,7 +461,10 @@ class OrchestratorEngine(
 
                 val synthesisPrompt = buildManagerSynthesisPrompt(
                     cycle = cycle,
-                    cycleGoal = parsedDispatch.cycleGoal,
+                    cycleGoal = effectiveGoal,
+                    acceptanceCriteria = currentStage.acceptanceCriteria,
+                    architectureBlueprint = architectureBlueprint,
+                    projectFileTree = latestDiffReport?.fileTreeSummary.orEmpty(),
                     specialistResults = specialistResults
                 )
                 val rawCoderInstruction = bridge.sendPromptWithRetry(
@@ -314,7 +474,18 @@ class OrchestratorEngine(
                     prefs.maxRetries
                 )
                 if (cancelled) return
-                val rulesBlock = if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else ""
+                for (line in rawCoderInstruction.lines()) {
+                    val t = line.trim()
+                    if (t.startsWith("Hoãn sang vòng sau", ignoreCase = true) || t.startsWith("- Hoãn sang vòng sau", ignoreCase = true)) {
+                        val item = t.substringAfter(":", "").trim()
+                        if (item.length > 6 && deferredBacklog.none { it.equals(item, ignoreCase = true) }) {
+                            deferredBacklog.add(item.take(180))
+                            if (deferredBacklog.size > 6) deferredBacklog.removeAt(0)
+                        }
+                    }
+                }
+                val bpHeader = if (architectureBlueprint.isNotBlank()) "[KIẾN TRÚC GỐC ĐÃ CHỐT]\n${architectureBlueprint.take(650)}\n\n" else ""
+                val rulesBlock = bpHeader + if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else "" 
                 val coderInstruction = appendSlotStyleDirective(coderSlot, rulesBlock + rawCoderInstruction)
 
                 // CODER EXECUTES
@@ -331,7 +502,8 @@ class OrchestratorEngine(
                     coderSlot,
                     coderInstruction,
                     prefs.stableSeconds,
-                    prefs.maxRetries
+                    prefs.maxRetries,
+                    allowPromptResend = false
                 )
                 if (cancelled) return
 
@@ -355,7 +527,7 @@ class OrchestratorEngine(
                             for (se in synErrs) append("- ").append(se).append("\n")
                             append("\nHãy sửa dứt điểm ngay các lỗi trên và xuất lại file ZIP sạch (giữ nguyên mọi tính năng khác).")
                         }
-                        latestCoderData = bridge.sendPromptWithRetry(coderSlot, hotfixPrompt, prefs.stableSeconds, prefs.maxRetries)
+                        latestCoderData = bridge.sendPromptWithRetry(coderSlot, hotfixPrompt, prefs.stableSeconds, prefs.maxRetries, allowPromptResend = false)
                         if (cancelled) return
                         val fixedZip = bridge.tryCaptureLatestFileFromReply(coderSlot)
                         if (fixedZip != null && fixedZip != latestCodeFile) {
@@ -369,8 +541,8 @@ class OrchestratorEngine(
                 completedCycles = cycle
                 val humanSummary = buildHumanReadableCycleSummary(
                     cycle = cycle,
-                    cycleGoal = parsedDispatch.cycleGoal,
-                    parsedHumanReport = parsedDispatch.humanReport,
+                    cycleGoal = effectiveGoal,
+                    parsedHumanReport = effectiveHumanReport,
                     specialistsUsed = activeAssignments.map { it.slot.shortLabel },
                     fileName = latestCodeFile?.name ?: "",
                     diffBadge = latestDiffReport?.humanBadge ?: "",
@@ -386,7 +558,7 @@ class OrchestratorEngine(
                 listener.onCyclesUpdated(cycles.toList())
                 listener.onRoundCompleted(cycle, maxCycles, humanSummary)
 
-                report.append("## Vòng $cycle: ${parsedDispatch.cycleGoal}\n")
+                report.append("## Vòng $cycle: $effectiveGoal\n")
                 report.append("**Tóm tắt dễ hiểu:** $humanSummary\n\n")
                 for ((assign, res) in specialistResults) {
                     report.append("### Phân tích ${assign.slot.shortLabel} (${assign.domainRole})\n").append(res.take(4000)).append("\n\n")
@@ -394,12 +566,19 @@ class OrchestratorEngine(
                 report.append("### Lệnh tổng hợp giao ${coderSlot.shortLabel}\n").append(coderInstruction.take(4000)).append("\n\n")
                 report.append("### Kết quả ${coderSlot.shortLabel}\n").append(latestCoderData.take(6000)).append("\n\n")
 
+                lastRoundWasUpgrade = roundWasUpgrade
+                if (cycle - 1 in roadmapStages.indices) {
+                    roadmapStages[cycle - 1] = roadmapStages[cycle - 1].copy(completed = true)
+                    listener.onRoadmapUpdated(architectureBlueprint, roadmapStages.toList())
+                }
                 saveProjectProgress(
                     projectId, shortTitle, masterGoal, mode,
-                    completedCycles, "Xong vòng $cycle/$maxCycles",
+                    completedCycles, "Xong GĐ $cycle/$maxCycles",
                     humanSummary.take(400),
                     roundSummaries,
-                    projectRules
+                    projectRules,
+                    architectureBlueprint,
+                    formatRoadmapLines(roadmapStages, cycle + 1)
                 )
             }
 
@@ -431,7 +610,9 @@ class OrchestratorEngine(
         status: String,
         latestSummary: String,
         roundSummaries: List<String>,
-        projectRules: String
+        projectRules: String,
+        architectureBlueprint: String = "",
+        roadmapLines: List<String> = emptyList()
     ) {
         val now = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
         val currentUrls = bridge.getCurrentUrlsMap(prefs.getActiveSlots())
@@ -447,10 +628,145 @@ class OrchestratorEngine(
                 latestSummary = latestSummary,
                 slotChatUrls = currentUrls,
                 roundSummaries = roundSummaries.toList(),
-                projectRules = projectRules.trim()
+                projectRules = projectRules.trim(),
+                architectureBlueprint = architectureBlueprint.trim(),
+                roadmapLines = roadmapLines
             )
         )
         listener.onProjectsUpdated()
+    }
+
+    private fun formatRoadmapLines(stages: List<RoadmapStage>, activeCycle: Int): List<String> {
+        return stages.map { st ->
+            val mark = when {
+                st.completed -> "[x]"
+                st.stageNumber == activeCycle -> "[>]"
+                else -> "[ ]"
+            }
+            "$mark GĐ ${st.stageNumber} (${st.phase}): ${st.title}"
+        }
+    }
+
+    private fun buildMasterRoadmapPrompt(
+        mode: WorkMode,
+        maxCycles: Int,
+        masterGoal: String,
+        projectRules: String,
+        latestCoderData: String
+    ): String {
+        val sb = StringBuilder()
+        sb.append("Bạn là KIẾN TRÚC SƯ TRƯỞNG (Principal Tech Lead). Trước khi bắt tay viết code, hãy lập **Bản thiết kế kiến trúc tổng thể** và chia nhỏ dự án thành **ĐÚNG $maxCycles GIAI ĐOẠN** chạy tuần tự từ nền móng đến hoàn thiện.\n\n")
+        sb.append("### Chế độ: ").append(if (mode == WorkMode.NEW_PROJECT) "TẠO DỰ ÁN MỚI TỪ ĐẦU" else "NÂNG CẤP & SỬA LỖI DỰ ÁN CÓ SẴN").append("\n")
+        sb.append("### Yêu cầu của người dùng:\n").append(masterGoal.trim()).append("\n\n")
+        if (projectRules.isNotBlank()) {
+            sb.append("### Luật thép dự án:\n").append(projectRules.trim()).append("\n\n")
+        }
+        if (latestCoderData.isNotBlank()) {
+            sb.append("### Hiện trạng dự án hiện có:\n").append(latestCoderData.take(4500)).append("\n\n")
+        }
+        sb.append("### QUY TẮC CHIA GIAI ĐOẠN BẮT BUỘC\n")
+        if (mode == WorkMode.NEW_PROJECT) {
+            sb.append("- Giai đoạn 1 PHẢI là `SCAFFOLD`: Dựng khung kiến trúc hoàn chỉnh, cấu hình build, mô hình dữ liệu và màn hình chính chạy được ngay.\n")
+            sb.append("- Các giai đoạn giữa: Xây từng nhóm tính năng nhỏ (`FEATURE`), xen kẽ giai đoạn kiểm thử & sửa lỗi (`TEST_FIX`) và nâng cấp giao diện/hiệu năng (`UPGRADE_POLISH`).\n")
+        } else {
+            sb.append("- Giai đoạn 1 PHẢI là `TEST_FIX`: Rà soát & sửa dứt điểm các lỗi nghiêm trọng đang tồn tại.\n")
+            sb.append("- Các giai đoạn giữa: Xen kẽ nâng cấp từng nhóm tính năng/UI (`UPGRADE_POLISH` hoặc `FEATURE`) rồi kiểm thử & vá lỗi phát sinh (`TEST_FIX`).\n")
+        }
+        sb.append("- Giai đoạn cuối cùng (số $maxCycles) PHẢI là `FINAL_QA`: Không thêm tính năng rủi ro, chỉ kiểm thử hồi quy toàn diện, rà soát mọi tiêu chí và chốt bản sạch 100%.\n")
+        sb.append("- Mỗi giai đoạn phải nhỏ gọn (chỉ làm 1 nhóm chức năng) và có `acceptance_criteria` rõ ràng để kiểm tra đạt/chưa đạt.\n\n")
+        sb.append("Trả về DUY NHẤT 1 khối ```json đúng mẫu:\n")
+        sb.append("```json\n{\n")
+        sb.append("  \"architecture_blueprint\": \"Tóm tắt gọn tech stack, cấu trúc thư mục/file chính, mô hình dữ liệu và quy ước build (tối đa 120 từ)\",\n")
+        sb.append("  \"stages\": [\n")
+        sb.append("    {\"stage_number\": 1, \"phase\": \"SCAFFOLD\", \"title\": \"Tên giai đoạn 1\", \"acceptance_criteria\": \"Tiêu chí nghiệm thu cụ thể\"}\n")
+        sb.append("  ]\n}\n```\n")
+        return sb.toString()
+    }
+
+    private fun parseMasterRoadmap(
+        reply: String,
+        mode: WorkMode,
+        maxCycles: Int,
+        masterGoal: String
+    ): Pair<String, List<RoadmapStage>> {
+        val jsonBlockRegex = Regex("""```json\s*([\s\S]*?)\s*```""", RegexOption.IGNORE_CASE)
+        val rawJson = jsonBlockRegex.find(reply)?.groupValues?.get(1)?.trim() ?: extractJsonObject(reply)
+        if (!rawJson.isNullOrBlank()) {
+            try {
+                val obj = JSONObject(rawJson)
+                val bp = obj.optString("architecture_blueprint", "").trim().take(1200)
+                val arr = obj.optJSONArray("stages")
+                val parsed = ArrayList<RoadmapStage>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val it = arr.optJSONObject(i) ?: continue
+                        val num = parsed.size + 1
+                        val phaseRaw = it.optString("phase", "FEATURE").trim().uppercase(Locale.US)
+                        val phase = if (phaseRaw in setOf("SCAFFOLD", "FEATURE", "TEST_FIX", "UPGRADE_POLISH", "FINAL_QA")) phaseRaw else "FEATURE"
+                        val title = it.optString("title", "Giai đoạn $num").trim()
+                        val criteria = it.optString("acceptance_criteria", "Hoàn thiện sạch, không lỗi biên dịch, giữ nguyên tính năng cũ").trim()
+                        if (title.isNotEmpty() && parsed.size < maxCycles) {
+                            parsed.add(RoadmapStage(num, phase, title, criteria, false))
+                        }
+                    }
+                }
+                if (parsed.isNotEmpty()) {
+                    val defaults = buildDefaultRoadmap(mode, maxCycles, masterGoal)
+                    while (parsed.size < maxCycles) {
+                        val idx = parsed.size
+                        parsed.add(defaults[idx].copy(stageNumber = idx + 1))
+                    }
+                    if (maxCycles > 1 && parsed.last().phase != "FINAL_QA") {
+                        val lastIdx = parsed.lastIndex
+                        parsed[lastIdx] = parsed[lastIdx].copy(phase = "FINAL_QA")
+                    }
+                    return Pair(bp, parsed)
+                }
+            } catch (_: Exception) {
+                // Fallback below
+            }
+        }
+        return Pair("Kiến trúc chuẩn hóa theo yêu cầu: ${masterGoal.take(180)}", buildDefaultRoadmap(mode, maxCycles, masterGoal))
+    }
+
+    private fun buildDefaultRoadmap(mode: WorkMode, maxCycles: Int, masterGoal: String): List<RoadmapStage> {
+        val list = ArrayList<RoadmapStage>()
+        for (i in 1..maxCycles) {
+            val st = when {
+                i == maxCycles && maxCycles > 1 -> RoadmapStage(
+                    i, "FINAL_QA",
+                    "Kiểm thử hồi quy toàn diện & Chốt bản sạch 100%",
+                    "Không còn lỗi biên dịch/stub TODO, mọi tính năng hoạt động ổn định"
+                )
+                i == 1 && mode == WorkMode.NEW_PROJECT -> RoadmapStage(
+                    i, "SCAFFOLD",
+                    "Thiết kế kiến trúc, dựng khung dự án & lõi dữ liệu chạy được ngay",
+                    "Đủ cấu trúc thư mục, cấu hình build chuẩn, màn hình chính mở được"
+                )
+                i == 1 -> RoadmapStage(
+                    i, "TEST_FIX",
+                    "Rà soát toàn bộ mã nguồn & vá các lỗi nghiêm trọng hiện có",
+                    "Sửa dứt điểm lỗi logic/dữ liệu chính, không làm hỏng tính năng cũ"
+                )
+                i % 3 == 0 -> RoadmapStage(
+                    i, "TEST_FIX",
+                    "Kiểm thử lỗi biên & vá lỗi phát sinh sau các vòng nâng cấp",
+                    "Xử lý sạch trường hợp null/rỗng/mạng lỗi, giữ nguyên tính năng cũ"
+                )
+                i % 2 == 0 -> RoadmapStage(
+                    i, "FEATURE",
+                    "Xây dựng & hoàn thiện nhóm tính năng cốt lõi (${masterGoal.take(45)})",
+                    "Tính năng chạy hoàn chỉnh, không hàm rỗng TODO, có phản hồi rõ ràng"
+                )
+                else -> RoadmapStage(
+                    i, "UPGRADE_POLISH",
+                    "Nâng cấp giao diện 1 tay, tối ưu hiệu năng & tiện ích người dùng",
+                    "Bố cục gọn đẹp, cuộn mượt, chạy ổn định không rò rỉ bộ nhớ"
+                )
+            }
+            list.add(st)
+        }
+        return list
     }
 
     private fun appendSlotStyleDirective(slot: AiSlot, basePrompt: String): String {
@@ -489,6 +805,11 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         mode: WorkMode,
         masterGoal: String,
         projectRules: String,
+        architectureBlueprint: String,
+        roadmapSnapshot: List<String>,
+        deferredBacklog: List<String>,
+        runFullCycles: Boolean,
+        roundPhaseDirective: String,
         specialists: List<AiSlot>,
         latestCoderData: String,
         latestCodeFile: File?,
@@ -529,6 +850,20 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
             sb.append("Đội Chuyên gia sẵn sàng:\n$rosterDesc\n\n")
         }
 
+        if (architectureBlueprint.isNotBlank()) {
+            sb.append("### KIẾN TRÚC TỔNG THỂ ĐÃ CHỐT (BẮT BUỘC BÁM SÁT)\n")
+            sb.append(architectureBlueprint.take(900)).append("\n\n")
+        }
+        if (roadmapSnapshot.isNotEmpty()) {
+            sb.append("### LỘ TRÌNH CÁC GIAI ĐOẠN CỦA DỰ ÁN\n")
+            for (rm in roadmapSnapshot) sb.append(rm).append("\n")
+            sb.append("\n")
+        }
+        if (deferredBacklog.isNotEmpty()) {
+            sb.append("### KHO Ý TƯỞNG/VIỆC HOÃN TỪ CÁC VÒNG TRƯỚC (Cân nhắc xử lý nếu khớp giai đoạn)\n")
+            for (db in deferredBacklog) sb.append("- ").append(db).append("\n")
+            sb.append("\n")
+        }
         if (projectRules.isNotBlank()) {
             sb.append("### LUẬT THÉP CỦA DỰ ÁN (TUYỆT ĐỐI KHÔNG VI PHẠM)\n")
             sb.append(projectRules.trim()).append("\n\n")
@@ -537,8 +872,16 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
             sb.append("⚠️ ").append(antiRepeatWarning).append("\n\n")
         }
 
+        if (roundPhaseDirective.isNotBlank()) {
+            sb.append("### ĐỊNH HƯỚNG PHA CỦA VÒNG NÀY\n")
+            sb.append(roundPhaseDirective).append("\n\n")
+        }
         sb.append("### QUY TẮC BẮT BUỘC\n")
-        sb.append("1. KHÔNG BAO GIỜ chỉ hỏi lại người dùng hay lặp lại mục tiêu/phiên bản của vòng trước. Mỗi vòng mới PHẢI tăng phiên bản (+1) hoặc chốt status = \"COMPLETED\" nếu đã đủ tốt.\n")
+        if (runFullCycles && cycle < maxCycles) {
+            sb.append("1. CHẾ ĐỘ CHẠY ĐỦ $maxCycles VÒNG ĐANG BẬT (hiện tại vòng $cycle/$maxCycles): TUYỆT ĐỐI KHÔNG trả về status = \"COMPLETED\" sớm! Nếu hết lỗi thì tự chuyển sang nâng cấp giá trị mới, sau nâng cấp thì soi & sửa lỗi phát sinh. Mỗi vòng PHẢI tăng phiên bản (+1).\n")
+        } else {
+            sb.append("1. KHÔNG BAO GIỜ chỉ hỏi lại người dùng hay lặp lại mục tiêu/phiên bản của vòng trước. Mỗi vòng mới PHẢI tăng phiên bản (+1) hoặc chốt status = \"COMPLETED\" nếu đã đủ tốt.\n")
+        }
         sb.append("2. PHẢI huy động ít nhất 2 Chuyên gia (hoặc toàn bộ ${specialists.size} Chuyên gia) chia mảng khác nhau: (a) Logic/Kiến trúc, (b) Giao diện & trải nghiệm người dùng, (c) Soi lỗi biên & kiểm tra hồi quy xem có làm hỏng tính năng cũ không.\n")
         sb.append("3. LUÔN điền trường `user_report` bằng tiếng Việt bình dân, ngắn gọn (2-3 câu) giải thích cho chủ máy: vòng này sửa gì thực tế và có làm hỏng chức năng cũ nào không.\n")
         if (latestCodeFile != null) {
@@ -573,20 +916,104 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
     private fun buildManagerSynthesisPrompt(
         cycle: Int,
         cycleGoal: String,
+        acceptanceCriteria: String,
+        architectureBlueprint: String,
+        projectFileTree: String,
         specialistResults: List<Pair<SpecialistAssignment, String>>
     ): String {
+        val perReportCap = if (specialistResults.isEmpty()) 4000 else (16_000 / specialistResults.size).coerceIn(1800, 4500)
         val sb = StringBuilder()
-        sb.append("Dưới đây là kết quả phân tích Vòng $cycle ($cycleGoal) từ ${specialistResults.size} AI Chuyên gia:\n\n")
+        sb.append("Dưới đây là kết quả phân tích Vòng $cycle ($cycleGoal) từ ${specialistResults.size} AI Chuyên gia chạy song song:\n\n")
+        if (projectFileTree.isNotBlank()) {
+            sb.append("### CÂY THƯ MỤC CODE THỰC TẾ (Bắt buộc gọi đúng tên file thật bên dưới)\n")
+            sb.append(projectFileTree.take(1800)).append("\n\n")
+        }
         for ((assign, reply) in specialistResults) {
             sb.append("### Báo cáo của ${assign.slot.shortLabel} (${assign.domainRole})\n")
-            sb.append(reply.take(5000)).append("\n\n")
+            sb.append(reply.take(perReportCap)).append("\n\n")
         }
-        sb.append("### NHIỆM VỤ CỦA BẠN (TỔNG HỢP -> GIAO CODE)\n")
-        sb.append("Tổng hợp thành **MỘT LỆNH THỰC THI DUY NHẤT** gửi thẳng cho Tài khoản Lập trình:\n")
-        sb.append("- Bắt buộc thực thi code ngay, TĂNG PHIÊN BẢN mới lên +1, tuyệt đối KHÔNG chỉ hỏi lại hay lặp lại phiên bản cũ.\n")
-        sb.append("- Giữ nguyên mọi tính năng cũ đang chạy tốt, chỉ sửa đúng điểm cần nâng cấp.\n")
-        sb.append("- Cuối câu trả lời của Coder, yêu cầu Coder tóm tắt 3 dòng bằng tiếng Việt bình dân: (1) Đã sửa gì, (2) Kiểm tra an toàn có hỏng tính năng cũ không, (3) Phiên bản mới là bao nhiêu.")
+        sb.append("### NHIỆM VỤ CỦA BẠN (PHỄU LỌC TỔNG HỢP -> GIAO 1 VIỆC GỌN CHO CODER)\n")
+        sb.append("TUYỆT ĐỐI KHÔNG bê nguyên 3–4 báo cáo của các Chuyên gia nhồi chung vào 1 tin nhắn! Hãy đóng vai Tech Lead lọc thật chặt và viết **MỘT LỆNH DUY NHẤT, NGẮN GỌN (tối đa ~250 từ)** gửi cho Tài khoản Lập trình:\n")
+        sb.append("1. **Lọc trùng & xử lý mâu thuẫn:** Nếu các Chuyên gia góp ý trái ngược nhau, tự chốt 1 phương án an toàn nhất.\n")
+        sb.append("2. **Giới hạn phạm vi (Scope Cap) & Tiêu chí nghiệm thu:** Bám sát tiêu chí đạt của giai đoạn (`$acceptanceCriteria`), CHỈ chọn **1 đến tối đa 2 đầu việc quan trọng nhất, cùng 1 nhóm chức năng** để Coder làm dứt điểm (KHÔNG để hàm rỗng TODO/placeholder). Nếu có ý tưởng hay cần để sau, ghi đúng 1 dòng cuối: `Hoãn sang vòng sau: <tên ngắn gọn>`.\n")
+        if (architectureBlueprint.isNotBlank()) sb.append("   - Giữ đúng kiến trúc gốc: ").append(architectureBlueprint.take(300)).append("\n")
+        sb.append("3. **Chỉ rõ phạm vi sửa:** Nêu rõ cần sửa file/màn hình nào, giữ nguyên 100% tính năng cũ đang chạy tốt, TĂNG PHIÊN BẢN lên +1 và không hỏi lại người dùng.\n")
+        sb.append("4. Yêu cầu Coder cuối phản hồi tóm tắt 3 dòng dễ hiểu: (1) Đã sửa gì, (2) Có ảnh hưởng tính năng cũ không, (3) Phiên bản mới là bao nhiêu.")
         return sb.toString()
+    }
+
+    private fun getSpecialistRolesForPhase(stagePhase: String): List<String> {
+        return when (stagePhase) {
+            "TEST_FIX", "FINAL_QA" -> listOf(
+                "QA Soi lỗi Logic, Trạng thái & Dữ liệu",
+                "QA Soi lỗi UI, Cuộn màn hình & Luồng thao tác",
+                "QA Kiểm thử Hồi quy & Chống mất tính năng cũ",
+                "QA Soi lỗi Biên (null, rỗng, mất mạng, xoay màn hình)",
+                "Kỹ sư rà soát Build, Gradle/Manifest & Import thừa",
+                "Kỹ sư kiểm tra Rò rỉ bộ nhớ, Chạy nền & Hiệu năng",
+                "Kỹ sư Bảo mật, Quyền truy cập & Xử lý ngoại lệ",
+                "Kiến trúc sư đánh giá Tổng thể theo Tiêu chí nghiệm thu"
+            )
+            "UPGRADE_POLISH" -> listOf(
+                "Kỹ sư Tối ưu Hiệu năng, Pin & Tốc độ phản hồi",
+                "Thiết kế UI/UX Hiện đại & Trải nghiệm 1 tay",
+                "QA Kiểm tra An toàn & Hồi quy sau nâng cấp",
+                "Kỹ sư Tối ưu Kiến trúc & Dọn code sạch",
+                "Chuyên gia Tự động hóa & Tiện ích thông minh",
+                "QA Soi lỗi Biên & Tương thích đa thiết bị",
+                "Kỹ sư Quản lý Bộ nhớ, Cache & Chạy nền",
+                "Kỹ sư Kiểm duyệt Chất lượng & Thông báo người dùng"
+            )
+            else -> listOf(
+                "Kiến trúc sư Hệ thống & Mô hình dữ liệu",
+                "Thiết kế UI/UX Hiện đại & Trải nghiệm 1 tay",
+                "QA Soi lỗi Biên & Chống hỏng tính năng cũ",
+                "Kỹ sư Logic nghiệp vụ & Xử lý API/Lưu trữ",
+                "Kỹ sư Tối ưu Hiệu năng, Bộ nhớ & Chạy nền",
+                "Kỹ sư Bảo mật, Quyền hệ thống & Ngoại lệ",
+                "Kỹ sư Cấu hình Build, Tài nguyên & Tương thích",
+                "Kỹ sư Kiểm thử Hồi quy & Nghiệm thu tiêu chí"
+            )
+        }
+    }
+
+    private fun buildTurboStageAssignments(
+        specialists: List<AiSlot>,
+        stage: RoadmapStage,
+        masterGoal: String,
+        architectureBlueprint: String,
+        projectFileTree: String,
+        deferredBacklog: List<String>,
+        latestCoderData: String,
+        cycle: Int
+    ): List<SpecialistAssignment> {
+        val roles = getSpecialistRolesForPhase(stage.phase)
+        return specialists.mapIndexed { idx, slot ->
+            val role = roles[idx % roles.size]
+            val prompt = buildString {
+                append("VÒNG $cycle — GIAI ĐOẠN ${stage.stageNumber} [${stage.phase}]: ${stage.title}\n")
+                append("VAI TRÒ RIÊNG CỦA BẠN: $role\n")
+                append("TIÊU CHÍ NGHIỆM THU: ${stage.acceptanceCriteria}\n")
+                append("YÊU CẦU TỔNG DỰ ÁN: ${masterGoal.take(600)}\n\n")
+                if (architectureBlueprint.isNotBlank()) {
+                    append("### Kiến trúc gốc đã chốt\n").append(architectureBlueprint.take(600)).append("\n\n")
+                }
+                if (projectFileTree.isNotBlank()) {
+                    append("### Cây thư mục file code THỰC TẾ (chỉ đích danh đúng tên file bên dưới)\n")
+                    append(projectFileTree.take(1500)).append("\n\n")
+                }
+                if (deferredBacklog.isNotEmpty() && idx == 0) {
+                    append("### Việc hoãn từ vòng trước (nếu khớp giai đoạn này thì gộp xử lý)\n")
+                    for (db in deferredBacklog.take(4)) append("- ").append(db).append("\n")
+                    append("\n")
+                }
+                if (latestCoderData.isNotBlank()) {
+                    append("### Tóm tắt mới nhất từ Coder\n").append(latestCoderData.take(2200)).append("\n\n")
+                }
+                append("NHIỆM VỤ: Phân tích ngắn gọn, sắc bén đúng mảng [$role] (tối đa 5 gạch đầu dòng cụ thể kèm tên file/hàm thực tế). Không viết dài dòng, không hỏi lại người dùng.")
+            }
+            SpecialistAssignment(slot = slot, domainRole = role, prompt = prompt, attachLatestFile = true)
+        }
     }
 
     private fun buildFallbackAssignments(
@@ -594,13 +1021,10 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         masterGoal: String,
         cycleGoal: String,
         latestCoderData: String,
-        cycle: Int
+        cycle: Int,
+        stagePhase: String = "FEATURE"
     ): List<SpecialistAssignment> {
-        val defaultRoles = listOf(
-            "Kiến trúc & Logic nghiệp vụ",
-            "Giao diện UI/UX & Trải nghiệm 1 tay",
-            "Kiểm thử lỗi biên & Kiểm tra không hỏng tính năng cũ"
-        )
+        val defaultRoles = getSpecialistRolesForPhase(stagePhase)
         return specialists.mapIndexed { idx, slot ->
             val role = defaultRoles[idx % defaultRoles.size]
             SpecialistAssignment(

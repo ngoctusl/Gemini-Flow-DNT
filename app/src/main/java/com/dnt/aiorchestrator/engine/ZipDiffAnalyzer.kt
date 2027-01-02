@@ -13,7 +13,8 @@ data class ZipDiffReport(
     val warnings: List<String>,
     val syntaxErrors: List<String>,
     val diffTextFile: File?,
-    val hasTruncationRisk: Boolean
+    val hasTruncationRisk: Boolean,
+    val fileTreeSummary: String = ""
 )
 
 object ZipDiffAnalyzer {
@@ -41,6 +42,7 @@ object ZipDiffAnalyzer {
 
         val newEntries = readCodeEntries(newZip)
         val syntaxErrors = checkStaticSyntax(newEntries)
+        val fileTree = buildFileTreeSummary(newEntries)
 
         if (prevZip == null || !prevZip.exists() || !prevZip.name.endsWith(".zip", ignoreCase = true)) {
             val totalLines = newEntries.values.sumOf { it.lines().size }
@@ -50,7 +52,8 @@ object ZipDiffAnalyzer {
                 warnings = emptyList(),
                 syntaxErrors = syntaxErrors,
                 diffTextFile = null,
-                hasTruncationRisk = false
+                hasTruncationRisk = false,
+                fileTreeSummary = fileTree
             )
         }
 
@@ -132,7 +135,8 @@ object ZipDiffAnalyzer {
             warnings = warnings,
             syntaxErrors = syntaxErrors,
             diffTextFile = diffFile,
-            hasTruncationRisk = riskFlag
+            hasTruncationRisk = riskFlag,
+            fileTreeSummary = fileTree
         )
     }
 
@@ -165,6 +169,13 @@ object ZipDiffAnalyzer {
                             errors.add("Trùng import tại $path: $imp")
                         }
                     }
+                    if (trimmed.contains("TODO" + '\u0028') ||
+                        trimmed.contains("NotImplementedError") ||
+                        trimmed.contains("UnimplementedError") ||
+                        trimmed.contains("UnsupportedOperationException")
+                    ) {
+                        errors.add("Còn hàm chưa viết xong (stub/TODO) tại $path: ${trimmed.take(80)}")
+                    }
                     // Strip simple double-quoted string literals before counting braces
                     val stripped = trimmed.replace(Regex("\"(\\\\.|[^\"\\\\])*\""), "\"\"")
                     for (ch in stripped) {
@@ -179,6 +190,22 @@ object ZipDiffAnalyzer {
             if (errors.size >= 12) break
         }
         return errors
+    }
+
+    private fun buildFileTreeSummary(entries: Map<String, String>): String {
+        if (entries.isEmpty()) return ""
+        val sb = StringBuilder()
+        val sortedPaths = entries.keys.sorted()
+        for ((idx, path) in sortedPaths.withIndex()) {
+            if (idx >= 60) {
+                sb.append("... (+").append(sortedPaths.size - 60).append(" file khác)\n")
+                break
+            }
+            val lines = entries[path]?.lines()?.size ?: 0
+            sb.append("- ").append(path).append(" (").append(lines).append(" dòng)\n")
+            if (sb.length >= 2600) break
+        }
+        return sb.toString().trim()
     }
 
     private fun readCodeEntries(zipFile: File): Map<String, String> {

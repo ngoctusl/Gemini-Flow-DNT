@@ -40,6 +40,14 @@ class ProjectStore(context: Context) {
                         if (s.isNotEmpty()) summaries.add(s)
                     }
                 }
+                val roadmap = ArrayList<String>()
+                val rmArr = o.optJSONArray("roadmapLines")
+                if (rmArr != null) {
+                    for (j in 0 until rmArr.length()) {
+                        val r = rmArr.optString(j, "").trim()
+                        if (r.isNotEmpty()) roadmap.add(r)
+                    }
+                }
                 out.add(
                     ProjectRecord(
                         id = o.optString("id", ""),
@@ -52,7 +60,9 @@ class ProjectStore(context: Context) {
                         latestSummary = o.optString("latestSummary", ""),
                         slotChatUrls = urlMap,
                         roundSummaries = summaries,
-                        projectRules = o.optString("projectRules", "")
+                        projectRules = o.optString("projectRules", ""),
+                        architectureBlueprint = o.optString("architectureBlueprint", ""),
+                        roadmapLines = roadmap
                     )
                 )
             }
@@ -98,6 +108,12 @@ class ProjectStore(context: Context) {
             }
             o.put("roundSummaries", sumArr)
             o.put("projectRules", p.projectRules)
+            o.put("architectureBlueprint", p.architectureBlueprint)
+            val rmArr = JSONArray()
+            for (r in p.roadmapLines) {
+                rmArr.put(r)
+            }
+            o.put("roadmapLines", rmArr)
             arr.put(o)
         }
         prefs.edit().putString(KEY_PROJECTS, arr.toString()).apply()

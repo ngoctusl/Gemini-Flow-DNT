@@ -418,6 +418,13 @@ class AiWebBridge(
 
     fun getWebView(slot: AiSlot): WebView? = webViews[slot]
 
+    fun removeSlotWebView(slot: AiSlot): WebView? {
+        pendingReplies.remove(slot)?.cancel()
+        pendingReadyChecks.remove(slot)?.cancel()
+        pendingUploadFile.remove(slot)
+        return webViews.remove(slot)
+    }
+
     fun loadUrl(slot: AiSlot, url: String) {
         mainHandler.post {
             webViews[slot]?.loadUrl(url)
@@ -446,10 +453,11 @@ class AiWebBridge(
         stableSeconds: Int,
         maxRetries: Int = 2,
         attachFile: File? = null,
-        timeoutMs: Long = 240_000L
+        timeoutMs: Long = 240_000L,
+        allowPromptResend: Boolean = true
     ): String {
         var lastReply = ""
-        val totalAttempts = maxRetries.coerceIn(0, 4) + 1
+        val totalAttempts = if (allowPromptResend) maxRetries.coerceIn(0, 4) + 1 else 1
         for (attempt in 1..totalAttempts) {
             if (attachFile != null && attachFile.exists()) {
                 attachFileToSlot(slot, attachFile)
@@ -459,6 +467,14 @@ class AiWebBridge(
             lastReply = reply
             if (!isErrorOrEmptyReply(reply)) {
                 return reply
+            }
+            if (!allowPromptResend) {
+                onLog("[${slot.shortLabel}] Không bơm trùng lệnh mới (giữ 1 lệnh duy nhất). Đang thu lại phản hồi hiện có...")
+                tryClickRetryButton(slot)
+                delay(4000L)
+                val fallback = captureLatestSyncFallback(slot)
+                if (fallback.isNotBlank()) return fallback
+                return lastReply
             }
             if (attempt < totalAttempts) {
                 onLog("[${slot.shortLabel}] Phản hồi lỗi hoặc rỗng (${reply.length} ký tự). Đang tự thử gửi lại (${attempt + 1}/$totalAttempts)...")
@@ -471,7 +487,7 @@ class AiWebBridge(
 
     private fun isErrorOrEmptyReply(reply: String): Boolean {
         val clean = reply.trim()
-        if (clean.length < 20) return true
+        if (clean.length < 12) return true
         val low = clean.lowercase()
         val errorHints = listOf(
             "something went wrong",
@@ -483,7 +499,7 @@ class AiWebBridge(
             "please try again",
             "vui lòng thử lại"
         )
-        return clean.length < 240 && errorHints.any { low.contains(it) }
+        return clean.length < 200 && errorHints.any { low.contains(it) }
     }
 
     private fun tryClickRetryButton(slot: AiSlot) {

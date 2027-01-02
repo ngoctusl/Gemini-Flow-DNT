@@ -31,8 +31,8 @@ class PrefsManager(context: Context) {
     }
 
     var activeSlotCount: Int
-        get() = prefs.getInt("active_slot_count", 3).coerceIn(3, 5)
-        set(value) = prefs.edit().putInt("active_slot_count", value.coerceIn(3, 5)).apply()
+        get() = prefs.getInt("active_slot_count", 3).coerceIn(3, 10)
+        set(value) = prefs.edit().putInt("active_slot_count", value.coerceIn(3, 10)).apply()
 
     var managerSlotIndex: Int
         get() = prefs.getInt("manager_slot_index", 0).coerceIn(0, 2)
@@ -99,7 +99,8 @@ class PrefsManager(context: Context) {
         val defaultStyle = when (slot) {
             getManagerSlot() -> SlotWorkStyle.TASK_STRUCTURED
             getCoderSlot() -> SlotWorkStyle.CODE_CLEAN
-            AiSlot.SLOT_4 -> SlotWorkStyle.UI_NEON
+            AiSlot.SLOT_4 -> SlotWorkStyle.UI_MINIMAL
+            AiSlot.SLOT_6, AiSlot.SLOT_8, AiSlot.SLOT_10 -> SlotWorkStyle.TASK_STRUCTURED
             else -> SlotWorkStyle.CHAT_DEEP
         }
         val styleName = prefs.getString("style_slot_${slot.index}", defaultStyle.name) ?: defaultStyle.name
@@ -136,8 +137,12 @@ class PrefsManager(context: Context) {
     }
 
     var maxCycles: Int
-        get() = prefs.getInt("max_cycles", 5).coerceIn(1, 15)
-        set(value) = prefs.edit().putInt("max_cycles", value.coerceIn(1, 15)).apply()
+        get() = prefs.getInt("max_cycles", 5).coerceIn(1, 20)
+        set(value) = prefs.edit().putInt("max_cycles", value.coerceIn(1, 20)).apply()
+
+    var runFullCycles: Boolean
+        get() = prefs.getBoolean("run_full_cycles", true)
+        set(value) = prefs.edit().putBoolean("run_full_cycles", value).apply()
 
     var stableSeconds: Int
         get() = prefs.getInt("stable_seconds", 5).coerceIn(3, 20)

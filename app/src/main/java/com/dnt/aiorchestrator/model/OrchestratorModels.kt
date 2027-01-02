@@ -10,7 +10,12 @@ enum class AiSlot(val index: Int, val shortLabel: String, val profileName: Strin
     SLOT_2(1, "TK 2", "ai_profile_slot_1"),
     SLOT_3(2, "TK 3", "ai_profile_slot_2"),
     SLOT_4(3, "TK 4", "ai_profile_slot_3"),
-    SLOT_5(4, "TK 5", "ai_profile_slot_4")
+    SLOT_5(4, "TK 5", "ai_profile_slot_4"),
+    SLOT_6(5, "TK 6", "ai_profile_slot_5"),
+    SLOT_7(6, "TK 7", "ai_profile_slot_6"),
+    SLOT_8(7, "TK 8", "ai_profile_slot_7"),
+    SLOT_9(8, "TK 9", "ai_profile_slot_8"),
+    SLOT_10(9, "TK 10", "ai_profile_slot_9")
 }
 
 enum class PreferredGeminiModel(val labelVi: String, val jsKeyword: String) {
@@ -89,6 +94,14 @@ data class LoopCycleCard(
     val attachedFileName: String = ""
 )
 
+data class RoadmapStage(
+    val stageNumber: Int,
+    val phase: String,
+    val title: String,
+    val acceptanceCriteria: String,
+    val completed: Boolean = false
+)
+
 data class ProjectRecord(
     val id: String,
     val title: String,
@@ -100,5 +113,7 @@ data class ProjectRecord(
     val latestSummary: String,
     val slotChatUrls: Map<String, String> = emptyMap(),
     val roundSummaries: List<String> = emptyList(),
-    val projectRules: String = ""
+    val projectRules: String = "",
+    val architectureBlueprint: String = "",
+    val roadmapLines: List<String> = emptyList()
 )

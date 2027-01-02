@@ -1,8 +1,8 @@
-# Gemini Flow - DNT (v1.0.14)
+# Gemini Flow - DNT (v1.0.18)
 
-Ứng dụng Android (Kotlin Native) điều phối tự động **3–5 tài khoản AI web độc lập** (tách Cookie bằng `androidx.webkit` Multi-Profile) theo kiến trúc **Tài khoản Tổng hợp → Đội Chuyên gia song song → Tổng hợp giao Lập trình → Soi Diff & Kiểm tra cú pháp tĩnh → Lặp đến khi hoàn tất**.
+Ứng dụng Android (Kotlin Native) điều phối tự động **3 đến 10 tài khoản AI web độc lập** (tách Cookie bằng `androidx.webkit` Multi-Profile) với **đường ống Turbo 3 chặng** và **Cây thư mục code thực tế 0-token**.
 
-## Điểm mới ở v1.0.14
-1. **Giữ nguyên mạch chat cũ cho cả 5 AI (chế độ Dự án CÓ SẴN):** Tự nhận diện các tài khoản đang mở link hội thoại cũ (`/app/<id>`, `/gem/...`, `/c/...`, `/chat/...`) để giữ nguyên mạch làm việc liền mạch, chỉ mở New Chat cho các ô đang trống; không tự reset ngữ cảnh Chuyên gia khi đang chạy tiếp dự án cũ.
-2. **Nút Chép Log chẩn đoán 1 chạm & Gói full Log vào báo cáo `.md`:** Sao chép đầy đủ phiên bản app, đội hình, model/chế độ/URL từng AI và toàn bộ nhật ký chạy có mốc giờ để gửi kiểm tra lỗi tức thì.
-3. **Thiết kế lại toàn bộ giao diện hiện đại, gọn mắt:** Thanh tiêu đề chuyển sắc Indigo, thẻ bo góc 16dp, ô nhập liệu bo tròn, nút chuyển chế độ dạng thanh trượt pill, bỏ chữ IN HOA chật chội, tối ưu thao tác 1 tay.
+## Điểm mới ở v1.0.18
+1. **Mở rộng quy mô lên tối đa 10 tài khoản AI độc lập (`TK 1`–`TK 10`):** Bấm `+ Thêm AI` (tối đa 10 con: 1 Manager + 1 Coder + tối đa 8 Chuyên gia chạy song song theo 8 vai kỹ sư riêng biệt) và nút `- Bớt 1 AI` giải phóng RAM tức thì khi cần.
+2. **Đường ống Turbo 3 chặng (nhanh hơn ~25–30%/vòng):** Khi đã chốt Lộ trình N giai đoạn, hệ thống bỏ qua bước chờ Manager chia việc thừa ở các vòng thường — giao thẳng Giai đoạn + Tiêu chí nghiệm thu + File Diff cho toàn bộ Chuyên gia chạy song song, rồi Manager lọc tổng hợp 1 lần duy nhất giao Coder.
+3. **Tự trích Cây thư mục thực tế từ file ZIP (0-token):** Đính kèm danh sách đường dẫn file thật vào prompt của Chuyên gia và Manager để đội AI gọi đích danh đúng file cần sửa, không đoán mò hay tạo file trùng.
