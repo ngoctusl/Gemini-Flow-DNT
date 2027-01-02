@@ -49,7 +49,7 @@
             android:paddingEnd="10dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="v1.0.10"
+            android:text="v1.0.13"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -266,6 +266,28 @@
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
 
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Luật thép của dự án (ghim cố định mọi vòng — tùy chọn):"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <EditText
+                        android:id="@+id/etProjectRules"
+                        android:layout_width="match_parent"
+                        android:layout_height="64dp"
+                        android:layout_marginTop="4dp"
+                        android:background="#F8FAFC"
+                        android:gravity="top|start"
+                        android:hint="VD: Giữ nguyên package/keystore, không xóa tab cũ, mỗi vòng tăng version +1..."
+                        android:inputType="textMultiLine"
+                        android:padding="8dp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -381,13 +403,36 @@
 
             <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="150dp"
+                android:layout_height="120dp"
                 android:background="@drawable/bg_card"
                 android:padding="10dp"
-                android:layout_marginBottom="10dp">
+                android:layout_marginBottom="8dp">
 
                 <LinearLayout
                     android:id="@+id/containerSavedProjects"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Kho file ZIP &amp; Diff từng vòng (chạm để Lưu Download / Chia sẻ / Quay lại)"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="4dp" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="100dp"
+                android:background="@drawable/bg_card"
+                android:padding="8dp"
+                android:layout_marginBottom="8dp">
+
+                <LinearLayout
+                    android:id="@+id/containerZipHistory"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
@@ -433,7 +478,7 @@
                     android:text="Chưa có nhật ký chạy."
                     android:textColor="@color/text_primary"
                     android:textSize="12sp"
-                    android:textIsSelectable="true" />
+                    />
             </ScrollView>
         </LinearLayout>
 
@@ -443,6 +488,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/bg_page"
+            android:clipToPadding="false"
             android:padding="14dp"
             android:visibility="gone">
 
@@ -698,7 +744,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Phiên bản hiện tại: v1.0.10"
+                        android:text="Phiên bản hiện tại: v1.0.13"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -720,6 +766,15 @@
                         android:text="Trạng thái: Sẵn sàng kiểm tra."
                         android:textColor="@color/primary"
                         android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnBatteryExempt"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="8dp"
+                        android:backgroundTint="@color/accent"
+                        android:text="Cho phép chạy nền khi khóa màn hình"
+                        android:textSize="12sp" />
 
                     <Button
                         android:id="@+id/btnCheckUpdateNow"

@@ -1,11 +1,18 @@
 package com.dnt.aiorchestrator
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Intent
+import android.os.Environment
+import android.provider.MediaStore
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -81,6 +88,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var tvModeDescription: TextView
     private lateinit var tvRoleAssignmentSummary: TextView
     private lateinit var etMasterGoal: EditText
+    private lateinit var etProjectRules: EditText
     private lateinit var btnStartAuto: Button
     private lateinit var btnStopAuto: Button
     private lateinit var tvPhaseBadge: TextView
@@ -96,6 +104,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     // Logs & Saved Projects
     private lateinit var containerSavedProjects: LinearLayout
+    private lateinit var containerZipHistory: LinearLayout
     private lateinit var tvLogConsole: TextView
     private lateinit var scrollLogs: ScrollView
 
@@ -167,6 +176,22 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         tvModeDescription = findViewById(R.id.tvModeDescription)
         tvRoleAssignmentSummary = findViewById(R.id.tvRoleAssignmentSummary)
         etMasterGoal = findViewById(R.id.etMasterGoal)
+        etProjectRules = findViewById(R.id.etProjectRules)
+        etProjectRules.setText(prefs.lastProjectRules)
+        etProjectRules.setOnTouchListener { v, event ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) {
+                v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
+        etMasterGoal.setOnTouchListener { v, event ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) {
+                v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
         btnStartAuto = findViewById(R.id.btnStartAuto)
         btnStopAuto = findViewById(R.id.btnStopAuto)
         tvPhaseBadge = findViewById(R.id.tvPhaseBadge)
@@ -180,6 +205,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         spinnerProvider = findViewById(R.id.spinnerProvider)
 
         containerSavedProjects = findViewById(R.id.containerSavedProjects)
+        containerZipHistory = findViewById(R.id.containerZipHistory)
         tvLogConsole = findViewById(R.id.tvLogConsole)
         scrollLogs = findViewById(R.id.scrollLogs)
 
@@ -438,6 +464,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         tabWebViews.setOnClickListener { switchTab(1) }
         tabLogs.setOnClickListener {
             renderSavedProjects()
+            renderZipHistory()
             switchTab(2)
         }
         tabSettings.setOnClickListener { switchTab(3) }
@@ -500,6 +527,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
         cbAutoUpdate.setOnCheckedChangeListener { _, isChecked ->
             prefs.autoUpdateEnabled = isChecked
+        }
+
+        findViewById<Button>(R.id.btnBatteryExempt).setOnClickListener {
+            requestIgnoreBatteryOptimization()
         }
 
         btnCheckUpdateNow.setOnClickListener {
@@ -585,9 +616,15 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private fun switchTab(index: Int) {
         panelStudio.visibility = if (index == 0) View.VISIBLE else View.GONE
         panelWebViews.visibility = if (index == 1) View.VISIBLE else View.INVISIBLE
-        if (index == 1) panelWebViews.bringToFront()
         panelLogs.visibility = if (index == 2) View.VISIBLE else View.GONE
         panelSettings.visibility = if (index == 3) View.VISIBLE else View.GONE
+
+        when (index) {
+            0 -> panelStudio.bringToFront()
+            1 -> panelWebViews.bringToFront()
+            2 -> panelLogs.bringToFront()
+            3 -> panelSettings.bringToFront()
+        }
 
         val primaryColor = ContextCompat.getColor(this, R.color.primary)
         val mutedColor = ContextCompat.getColor(this, R.color.text_secondary)
@@ -629,8 +666,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             "Đang chạy vòng lặp Đa-AI (${prefs.getManagerSlot().shortLabel} → Chuyên gia → ${prefs.getCoderSlot().shortLabel})..."
         )
 
+        val rules = etProjectRules.text.toString().trim()
+        prefs.lastProjectRules = rules
         pipelineJob = lifecycleScope.launch {
-            engine.runHubAndSpokeLoop(mode = mode, masterGoal = goal)
+            engine.runHubAndSpokeLoop(mode = mode, masterGoal = goal, projectRules = rules)
             btnStartAuto.isEnabled = true
             btnStopAuto.isEnabled = false
             OrchestratorForegroundService.stop(this@MainActivity)
@@ -673,11 +712,43 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 lp.bottomMargin = 10
                 layoutParams = lp
                 setOnClickListener {
-                    etMasterGoal.setText(p.masterGoal)
-                    prefs.workMode = WorkMode.CONTINUE_EXISTING
-                    updateWorkModeUi()
-                    switchTab(0)
-                    toast("Đã nạp lại yêu cầu dự án '${p.title}' ở chế độ Dự án CÓ SẴN")
+                    val detailMsg = buildString {
+                        append("Yêu cầu: ${p.masterGoal.take(300)}\n\n")
+                        append("Link chat AI đã lưu: ${p.slotChatUrls.size} tài khoản\n")
+                        if (p.roundSummaries.isNotEmpty()) {
+                            append("\n--- NHẬT KÝ SỬA CHỮA TỪNG VÒNG ---\n")
+                            for (rs in p.roundSummaries) {
+                                append("• ").append(rs).append("\n\n")
+                            }
+                        } else if (p.latestSummary.isNotBlank()) {
+                            append("\nTóm tắt gần nhất:\n").append(p.latestSummary)
+                        }
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("${p.title} (${p.cyclesCompleted} vòng)")
+                        .setMessage(detailMsg)
+                        .setPositiveButton("Tiếp tục & Mở lại link AI") { _, _ ->
+                            etMasterGoal.setText(p.masterGoal)
+                            if (p.projectRules.isNotBlank()) etProjectRules.setText(p.projectRules)
+                            prefs.workMode = WorkMode.CONTINUE_EXISTING
+                            var restoredCount = 0
+                            for ((slotName, savedUrl) in p.slotChatUrls) {
+                                val slot = AiSlot.entries.firstOrNull { it.name == slotName }
+                                if (slot != null && savedUrl.startsWith("http")) {
+                                    webBridge.loadUrl(slot, savedUrl)
+                                    restoredCount++
+                                }
+                            }
+                            updateWorkModeUi()
+                            switchTab(0)
+                            toast("Đã nạp dự án & khôi phục $restoredCount link chat AI!")
+                        }
+                        .setNeutralButton("Xóa") { _, _ ->
+                            projectStore.deleteById(p.id)
+                            renderSavedProjects()
+                        }
+                        .setNegativeButton("Đóng", null)
+                        .show()
                 }
             }
             val tvTop = TextView(this).apply {
@@ -686,13 +757,110 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 setTextColor(Color.parseColor("#0F172A"))
             }
             val tvSub = TextView(this).apply {
-                text = "${p.modeName} • ${p.cyclesCompleted} vòng • ${p.updatedAt} (chạm để làm tiếp)"
+                text = "${p.modeName} • ${p.cyclesCompleted} vòng • ${p.slotChatUrls.size} link AI • ${p.updatedAt} (chạm xem/tiếp tục)"
                 textSize = 11f
                 setTextColor(Color.parseColor("#4F46E5"))
             }
             row.addView(tvTop)
             row.addView(tvSub)
             containerSavedProjects.addView(row)
+        }
+    }
+
+    private fun renderZipHistory() {
+        containerZipHistory.removeAllViews()
+        val files = webBridge.listSessionZipFiles()
+        if (files.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "Chưa có file ZIP/Diff nào được thu tự động."
+                textSize = 11f
+                setTextColor(Color.parseColor("#64748B"))
+            }
+            containerZipHistory.addView(emptyTv)
+            return
+        }
+        val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+        for (f in files) {
+            val tv = TextView(this).apply {
+                val kb = (f.length() / 1024).coerceAtLeast(1)
+                text = "${f.name}  (${kb} KB • ${fmt.format(Date(f.lastModified()))})"
+                textSize = 11f
+                setPadding(12, 10, 12, 10)
+                setBackgroundColor(Color.parseColor("#F1F5F9"))
+                setTextColor(Color.parseColor("#0F172A"))
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = 6
+                layoutParams = lp
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(f.name)
+                        .setMessage("Chọn thao tác cho file này (${kb} KB):")
+                        .setPositiveButton("Lưu ra Download") { _, _ -> saveFileToDownloads(f) }
+                        .setNeutralButton("Chia sẻ") { _, _ -> shareSessionFile(f) }
+                        .setNegativeButton("Quay lại bản này") { _, _ ->
+                            webBridge.setRollbackFile(f)
+                            prefs.workMode = WorkMode.CONTINUE_EXISTING
+                            updateWorkModeUi()
+                            switchTab(0)
+                            toast("Đã chọn '${f.name}' làm bản gốc cho vòng tiếp theo!")
+                        }
+                        .show()
+                }
+            }
+            containerZipHistory.addView(tv)
+        }
+    }
+
+    private fun shareSessionFile(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            val mime = if (file.name.endsWith(".zip", ignoreCase = true)) "application/zip" else "text/plain"
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Chia sẻ ${file.name}"))
+        } catch (e: Exception) {
+            toast("Không chia sẻ được file: ${e.message}")
+        }
+    }
+
+    private fun saveFileToDownloads(file: File) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                        put(
+                            MediaStore.Downloads.MIME_TYPE,
+                            if (file.name.endsWith(".zip", ignoreCase = true)) "application/zip" else "text/plain"
+                        )
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (uri != null) {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            file.inputStream().use { it.copyTo(out) }
+                        }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!dlDir.exists()) dlDir.mkdirs()
+                    file.copyTo(File(dlDir, file.name), overwrite = true)
+                }
+                withContext(Dispatchers.Main) {
+                    toast("Đã lưu '${file.name}' vào thư mục Download!")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    toast("Lỗi lưu Download: ${e.message}")
+                }
+            }
         }
     }
 
@@ -782,18 +950,49 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     }
                     card.addView(tvSpecs)
                 }
+                if (c.attachedFileName.isNotBlank()) {
+                    val tvFile = TextView(this).apply {
+                        text = "File phân tích: ${c.attachedFileName}"
+                        textSize = 11f
+                        setTextColor(Color.parseColor("#0284C7"))
+                    }
+                    card.addView(tvFile)
+                }
+                if (c.humanReport.isNotBlank()) {
+                    val tvReport = TextView(this).apply {
+                        text = c.humanReport
+                        textSize = 12f
+                        setPadding(0, 6, 0, 0)
+                        setTextColor(Color.parseColor("#0F172A"))
+                    }
+                    card.addView(tvReport)
+                }
                 containerCycleCards.addView(card)
             }
         }
     }
 
+    override fun onRoundCompleted(cycle: Int, maxCycles: Int, humanSummary: String) {
+        runOnUiThread {
+            OrchestratorForegroundService.pushRoundNotification(this, cycle, maxCycles, humanSummary)
+        }
+    }
+
     override fun onProjectsUpdated() {
-        runOnUiThread { renderSavedProjects() }
+        runOnUiThread {
+            renderSavedProjects()
+            renderZipHistory()
+        }
     }
 
     override fun onCompleted(finalReport: String, totalCycles: Int) {
         runOnUiThread {
             renderSavedProjects()
+            OrchestratorForegroundService.pushAlert(
+                this,
+                "Gemini Flow — Hoàn tất!",
+                "Đội Đa-AI đã hoàn thành sau $totalCycles vòng. Chạm để xem báo cáo chi tiết."
+            )
             toast("Hoàn tất vòng lặp Đa-AI sau $totalCycles vòng!")
         }
     }
@@ -803,7 +1002,30 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             tvPhaseBadge.text = "LỖI"
             tvLiveStepDetail.text = message
             onLog("LỖI: $message")
+            OrchestratorForegroundService.pushAlert(this, "Gemini Flow — Cần chú ý", "Vòng lặp gặp sự cố: $message")
             toast(message)
+        }
+    }
+
+    private fun requestIgnoreBatteryOptimization() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            if (pm.isIgnoringBatteryOptimizations(packageName)) {
+                toast("App đã được cấp quyền chạy nền xuyên suốt khi khóa màn hình!")
+                return
+            }
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                    toast("Hãy vào Cài đặt pin -> Gemini Flow - DNT -> Không hạn chế.")
+                }
+            }
         }
     }
 

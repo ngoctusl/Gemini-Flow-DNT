@@ -48,7 +48,76 @@ class AiWebBridge(
 
     fun getLatestCapturedFile(): File? = latestCapturedFile
 
+    fun setRollbackFile(file: File) {
+        if (file.exists()) {
+            latestCapturedFile = file
+            onLog("[HỆ THỐNG] Đã chọn bản khôi phục làm gốc: ${file.name}")
+        }
+    }
+
+    fun listSessionZipFiles(): List<File> {
+        val dir = File(context.filesDir, "session_files")
+        if (!dir.exists()) return emptyList()
+        return (dir.listFiles() ?: emptyArray())
+            .filter { it.isFile && (it.name.endsWith(".zip", ignoreCase = true) || it.name.startsWith("diff_vong_")) }
+            .sortedByDescending { it.lastModified() }
+            .take(20)
+    }
+
     fun getLastFileForSlot(slot: AiSlot): File? = lastFileBySlot[slot]
+
+    suspend fun getCurrentUrlsMap(slots: List<AiSlot>): Map<String, String> {
+        val deferred = CompletableDeferred<Map<String, String>>()
+        mainHandler.post {
+            val map = LinkedHashMap<String, String>()
+            for (s in slots) {
+                val u = webViews[s]?.url?.trim()
+                if (!u.isNullOrEmpty() && u != "about:blank") {
+                    map[s.name] = u
+                }
+            }
+            deferred.complete(map)
+        }
+        return withTimeoutOrNull(2500L) { deferred.await() } ?: emptyMap()
+    }
+
+    suspend fun tryCaptureLatestFileFromReply(slot: AiSlot): File? {
+        val wv = webViews[slot] ?: return latestCapturedFile
+        val beforeTs = latestCapturedFile?.lastModified() ?: 0L
+        val js = """
+            (function() {
+              try {
+                var nodes = document.querySelectorAll('model-response, message-content, [data-message-author-role="assistant"], .markdown');
+                var scope = nodes.length > 0 ? nodes[nodes.length - 1] : document;
+                var candidates = scope.querySelectorAll('a[download], a[href*=".zip"], a[href*="/download"], button, [role="button"]');
+                for (var i = candidates.length - 1; i >= 0; i--) {
+                  var el = candidates[i];
+                  var txt = ((el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '')).toLowerCase();
+                  var href = (el.getAttribute('href') || '').toLowerCase();
+                  var isFile = el.hasAttribute('download') ||
+                    href.indexOf('.zip') >= 0 || href.indexOf('download') >= 0 ||
+                    txt.indexOf('.zip') >= 0 || txt.indexOf('.kt') >= 0 || txt.indexOf('.dart') >= 0 ||
+                    txt.indexOf('.py') >= 0 || txt.indexOf('.html') >= 0 || txt.indexOf('tải xuống') >= 0 ||
+                    txt.indexOf('download') >= 0;
+                  if (isFile && el.offsetParent !== null) {
+                    el.click();
+                    AndroidAiBridge.onStatus('Đã tự bấm tải file từ phản hồi: ' + (txt || href).slice(0, 60));
+                    return;
+                  }
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        mainHandler.post { wv.evaluateJavascript(js, null) }
+        for (i in 1..9) {
+            delay(500L)
+            val cur = latestCapturedFile
+            if (cur != null && cur.lastModified() > beforeTs && cur.length() > 0) {
+                return cur
+            }
+        }
+        return latestCapturedFile
+    }
 
     fun isMultiProfileSupported(): Boolean {
         return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -675,7 +744,23 @@ class AiWebBridge(
                   return null;
                 }
 
+                function getReplyCount() {
+                  var selectors = [
+                    'model-response',
+                    'message-content',
+                    '[data-message-author-role="assistant"]',
+                    '.font-claude-message',
+                    '.ds-markdown'
+                  ];
+                  var maxC = 0;
+                  for (var i = 0; i < selectors.length; i++) {
+                    var c = document.querySelectorAll(selectors[i]).length;
+                    if (c > maxC) maxC = c;
+                  }
+                  return maxC;
+                }
                 var baselineText = getLatestReplyText();
+                var baselineCount = getReplyCount();
                 var input = findInputBox();
                 if (!input) {
                   AndroidAiBridge.onStatus('Không tìm thấy ô nhập liệu (kiểm tra lại đăng nhập AI này).');
@@ -711,8 +796,11 @@ class AiWebBridge(
                   window.__dntPollTimer = setInterval(function() {
                     var current = getLatestReplyText();
                     var generating = isStillGenerating();
-                    if (current.length > 0 && current !== baselineText) {
-                      if (current !== lastObserved) {
+                    var curCount = getReplyCount();
+                    var elapsedSinceSend = Date.now() - startTs;
+                    var isNewTurn = (curCount > baselineCount) || (elapsedSinceSend >= 3000 && current !== baselineText);
+                    if (current.length > 0 && isNewTurn) {
+                      if (current !== lastObserved || !hasChanged) {
                         lastObserved = current;
                         hasChanged = true;
                         lastChangeTs = Date.now();

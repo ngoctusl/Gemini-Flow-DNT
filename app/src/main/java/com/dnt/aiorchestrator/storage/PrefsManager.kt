@@ -150,4 +150,8 @@ class PrefsManager(context: Context) {
     var maxRetries: Int
         get() = prefs.getInt("max_retries", 2).coerceIn(0, 4)
         set(value) = prefs.edit().putInt("max_retries", value.coerceIn(0, 4)).apply()
+
+    var lastProjectRules: String
+        get() = prefs.getString("last_project_rules", "") ?: ""
+        set(value) = prefs.edit().putString("last_project_rules", value.trim()).apply()
 }

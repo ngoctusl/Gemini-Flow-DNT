@@ -1,4 +1,4 @@
-# Gemini Flow - DNT (v1.0.10)
+# Gemini Flow - DNT (v1.0.13)
 
 Ứng dụng Android (Kotlin Native) điều phối tự động **3–5 tài khoản AI web độc lập** (tách Cookie bằng `androidx.webkit` Multi-Profile) theo kiến trúc **Tài khoản Tổng hợp tự chọn số AI → Chuyên gia song song → Tổng hợp giao Lập trình → Lặp đến khi hoàn tất**.
 

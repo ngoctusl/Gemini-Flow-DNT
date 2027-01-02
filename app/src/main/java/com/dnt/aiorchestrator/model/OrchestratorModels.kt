@@ -68,14 +68,14 @@ data class SpecialistAssignment(
     val slot: AiSlot,
     val domainRole: String,
     val prompt: String,
-    val attachLatestFile: Boolean = false
+    val attachLatestFile: Boolean = true
 )
 
 enum class CycleStage(val labelVi: String) {
-    DISPATCHING("TK Tổng hợp đang đánh giá & chọn số lượng AI..."),
-    SPECIALISTS_RUNNING("Các AI Chuyên gia được chọn đang phân tích..."),
+    DISPATCHING("TK Tổng hợp đang đánh giá & chia mảng cho Chuyên gia..."),
+    SPECIALISTS_RUNNING("Các AI Chuyên gia đang phân tích song song..."),
     SYNTHESIZING("TK Tổng hợp đang gom kết quả & viết lệnh Code..."),
-    CODING("TK Lập trình đang thực thi..."),
+    CODING("TK Lập trình đang viết code & tăng phiên bản..."),
     COMPLETED("Hoàn thành vòng"),
     STOPPED("Đã dừng")
 }
@@ -84,7 +84,9 @@ data class LoopCycleCard(
     val cycleNumber: Int,
     val goal: String,
     val specialistRoles: List<String>,
-    var stage: CycleStage
+    var stage: CycleStage,
+    val humanReport: String = "",
+    val attachedFileName: String = ""
 )
 
 data class ProjectRecord(
@@ -95,5 +97,8 @@ data class ProjectRecord(
     val updatedAt: String,
     val cyclesCompleted: Int,
     val status: String,
-    val latestSummary: String
+    val latestSummary: String,
+    val slotChatUrls: Map<String, String> = emptyMap(),
+    val roundSummaries: List<String> = emptyList(),
+    val projectRules: String = ""
 )

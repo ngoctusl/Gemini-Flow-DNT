@@ -10,16 +10,20 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.dnt.aiorchestrator.MainActivity
 
 class OrchestratorForegroundService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
 
     companion object {
         private const val CHANNEL_PROGRESS_ID = "ai_orchestrator_channel"
         private const val CHANNEL_ALERT_ID = "ai_orchestrator_alert_channel"
         private const val NOTIF_PROGRESS_ID = 4101
         private const val NOTIF_ALERT_ID = 4102
+        private const val NOTIF_ROUND_BASE_ID = 4200
         private const val EXTRA_STATUS = "extra_status"
         private const val EXTRA_PROGRESS = "extra_progress"
 
@@ -39,15 +43,33 @@ class OrchestratorForegroundService : Service() {
             context.stopService(Intent(context, OrchestratorForegroundService::class.java))
         }
 
+        fun pushRoundNotification(context: Context, cycle: Int, maxCycles: Int, summary: String) {
+            pushNotificationInternal(
+                context = context,
+                notifId = NOTIF_ROUND_BASE_ID + (cycle % 20),
+                title = "Gemini Flow — Xong Vòng $cycle/$maxCycles",
+                message = summary.ifBlank { "Đã hoàn thành vòng $cycle, đang chuyển sang bước tiếp theo." }
+            )
+        }
+
         fun pushAlert(context: Context, title: String, message: String) {
+            pushNotificationInternal(
+                context = context,
+                notifId = NOTIF_ALERT_ID,
+                title = title,
+                message = message
+            )
+        }
+
+        private fun pushNotificationInternal(context: Context, notifId: Int, title: String, message: String) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val alertChannel = NotificationChannel(
                     CHANNEL_ALERT_ID,
-                    "Thông báo hoàn tất & Cảnh báo",
+                    "Thông báo mỗi vòng & Hoàn tất",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Thông báo đẩy khi đội AI hoàn tất dự án, có lỗi hoặc có bản cập nhật mới"
+                    description = "Thông báo đẩy sau mỗi vòng lặp, khi hoàn tất dự án, có lỗi hoặc bản cập nhật mới"
                     enableVibration(true)
                 }
                 nm.createNotificationChannel(alertChannel)
@@ -61,7 +83,7 @@ class OrchestratorForegroundService : Service() {
             } else {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
-            val pendingIntent = PendingIntent.getActivity(context, 1, openIntent, piFlags)
+            val pendingIntent = PendingIntent.getActivity(context, notifId, openIntent, piFlags)
 
             val notif = NotificationCompat.Builder(context, CHANNEL_ALERT_ID)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -73,7 +95,7 @@ class OrchestratorForegroundService : Service() {
                 .setContentIntent(pendingIntent)
                 .build()
 
-            nm.notify(NOTIF_ALERT_ID, notif)
+            nm.notify(notifId, notif)
         }
     }
 
@@ -82,9 +104,11 @@ class OrchestratorForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannels()
+        acquireWakeLockSafe()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        acquireWakeLockSafe()
         val status = intent?.getStringExtra(EXTRA_STATUS) ?: "Đang điều phối Đa-AI tự động..."
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
         val notification = buildProgressNotification(status, progress)
@@ -94,6 +118,32 @@ class OrchestratorForegroundService : Service() {
             startForeground(NOTIF_PROGRESS_ID, notification)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        releaseWakeLockSafe()
+        super.onDestroy()
+    }
+
+    private fun acquireWakeLockSafe() {
+        try {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GeminiFlow:LoopWakeLock")
+                wakeLock?.setReferenceCounted(false)
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(3 * 60 * 60 * 1000L)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseWakeLockSafe() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {}
     }
 
     private fun buildProgressNotification(status: String, progress: Int): Notification {
@@ -142,7 +192,7 @@ class OrchestratorForegroundService : Service() {
 
             val alertChannel = NotificationChannel(
                 CHANNEL_ALERT_ID,
-                "Thông báo hoàn tất & Cảnh báo",
+                "Thông báo mỗi vòng & Hoàn tất",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 enableVibration(true)
