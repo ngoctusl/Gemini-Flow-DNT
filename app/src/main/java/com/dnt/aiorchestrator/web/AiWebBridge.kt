@@ -628,6 +628,8 @@ class AiWebBridge(
         }
     }
 
+    suspend fun captureLatestTextNow(slot: AiSlot): String = captureLatestSyncFallback(slot)
+
     private suspend fun captureLatestSyncFallback(slot: AiSlot): String {
         val wv = webViews[slot] ?: return ""
         val deferred = CompletableDeferred<String>()

@@ -15,7 +15,9 @@ enum class AiSlot(val index: Int, val shortLabel: String, val profileName: Strin
     SLOT_7(6, "TK 7", "ai_profile_slot_6"),
     SLOT_8(7, "TK 8", "ai_profile_slot_7"),
     SLOT_9(8, "TK 9", "ai_profile_slot_8"),
-    SLOT_10(9, "TK 10", "ai_profile_slot_9")
+    SLOT_10(9, "TK 10", "ai_profile_slot_9"),
+    SLOT_11(10, "TK 11", "ai_profile_slot_10"),
+    SLOT_12(11, "TK 12", "ai_profile_slot_11")
 }
 
 enum class PreferredGeminiModel(val labelVi: String, val jsKeyword: String) {

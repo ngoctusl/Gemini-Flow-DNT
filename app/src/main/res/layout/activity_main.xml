@@ -54,7 +54,7 @@
             android:paddingEnd="12dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="v1.0.18"
+            android:text="v1.0.19"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -909,7 +909,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Phiên bản hiện tại: v1.0.18"
+                        android:text="Phiên bản hiện tại: v1.0.19"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 

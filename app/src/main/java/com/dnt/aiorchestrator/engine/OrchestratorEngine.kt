@@ -13,6 +13,8 @@ import com.dnt.aiorchestrator.web.AiWebBridge
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -80,7 +82,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.18)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.19)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -97,6 +99,7 @@ class OrchestratorEngine(
             var architectureBlueprint = ""
             val roadmapStages = ArrayList<RoadmapStage>()
             val deferredBacklog = ArrayList<String>()
+            val slotAvgLatencyMs = LinkedHashMap<AiSlot, Long>()
 
             // ==================== STEP 0: PREPARE SESSIONS ====================
             if (mode == WorkMode.NEW_PROJECT) {
@@ -276,6 +279,7 @@ class OrchestratorEngine(
                         humanReport = "Đội ${specialists.size} Chuyên gia đang phân tích song song GĐ $cycle (${currentStage.title}) theo tiêu chí: ${currentStage.acceptanceCriteria}.",
                         assignments = buildTurboStageAssignments(
                             specialists = specialists,
+                            slotAvgLatencyMs = slotAvgLatencyMs,
                             stage = currentStage,
                             masterGoal = masterGoal,
                             architectureBlueprint = architectureBlueprint,
@@ -424,30 +428,11 @@ class OrchestratorEngine(
                 )
                 listener.onLog("--- Chạy SONG SONG ${activeAssignments.size}/${specialists.size} Chuyên gia ---")
 
-                val specialistResults = coroutineScope {
-                    activeAssignments.map { assign ->
-                        async {
-                            val fileToSend = if (assign.attachLatestFile && fileForSpecialists != null && fileForSpecialists.exists()) {
-                                fileForSpecialists
-                            } else {
-                                null
-                            }
-                            listener.onLog(
-                                "  -> Gửi ${assign.slot.shortLabel} [${assign.domainRole}]" +
-                                    if (fileToSend != null) " + file ${fileToSend.name}" else ""
-                            )
-                            val styledPrompt = appendSlotStyleDirective(assign.slot, assign.prompt)
-                            val reply = bridge.sendPromptWithRetry(
-                                assign.slot,
-                                styledPrompt,
-                                prefs.stableSeconds,
-                                prefs.maxRetries,
-                                attachFile = fileToSend
-                            )
-                            Pair(assign, reply)
-                        }
-                    }.awaitAll()
-                }
+                val specialistResults = runSpecialistsWithQuorum(
+                    activeAssignments = activeAssignments,
+                    fileForSpecialists = fileForSpecialists,
+                    slotAvgLatencyMs = slotAvgLatencyMs
+                )
                 if (cancelled) return
 
                 cycles[cycles.lastIndex] = cycles.last().copy(stage = CycleStage.SYNTHESIZING)
@@ -942,43 +927,128 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         return sb.toString()
     }
 
+    private suspend fun runSpecialistsWithQuorum(
+        activeAssignments: List<SpecialistAssignment>,
+        fileForSpecialists: File?,
+        slotAvgLatencyMs: MutableMap<AiSlot, Long>
+    ): List<Pair<SpecialistAssignment, String>> = coroutineScope {
+        if (activeAssignments.isEmpty()) return@coroutineScope emptyList()
+        val doneCount = AtomicInteger(0)
+        val quorumTarget = if (activeAssignments.size >= 3) activeAssignments.size - 1 else activeAssignments.size
+
+        val jobs = activeAssignments.map { assign ->
+            val job = async {
+                val startMs = System.currentTimeMillis()
+                val fileToSend = if (assign.attachLatestFile && fileForSpecialists != null && fileForSpecialists.exists()) {
+                    fileForSpecialists
+                } else {
+                    null
+                }
+                listener.onLog(
+                    "  -> Gửi ${assign.slot.shortLabel} [${assign.domainRole}]" +
+                        if (fileToSend != null) " + file ${fileToSend.name}" else " (tải nhẹ)"
+                )
+                val styledPrompt = appendSlotStyleDirective(assign.slot, assign.prompt)
+                val reply = bridge.sendPromptWithRetry(
+                    assign.slot,
+                    styledPrompt,
+                    prefs.stableSeconds,
+                    prefs.maxRetries,
+                    attachFile = fileToSend
+                )
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1000L)
+                val prev = slotAvgLatencyMs[assign.slot]
+                slotAvgLatencyMs[assign.slot] = if (prev == null) elapsed else (prev + elapsed) / 2
+                doneCount.incrementAndGet()
+                listener.onLog("  <- ${assign.slot.shortLabel} xong trong ${elapsed / 1000}s (${reply.length} ký tự)")
+                Pair(assign, reply)
+            }
+            Pair(assign, job)
+        }
+
+        // Wait until quorum is reached, then allow at most 30s grace period for stragglers!
+        var quorumReachedTs = 0L
+        while (!cancelled) {
+            val finished = jobs.count { it.second.isCompleted }
+            if (finished >= jobs.size) break
+            if (finished >= quorumTarget) {
+                if (quorumReachedTs == 0L) {
+                    quorumReachedTs = System.currentTimeMillis()
+                    listener.onLog("[QUORUM] Đã có $finished/${jobs.size} Chuyên gia xong — chờ tối đa 30s cho con chậm nhất...")
+                } else if (System.currentTimeMillis() - quorumReachedTs >= 30_000L) {
+                    listener.onLog("[QUORUM] Quá 30s chờ con chậm nhất -> Tự thu kết quả hiện có để không kéo chậm cả vòng!")
+                    break
+                }
+            }
+            delay(1000L)
+        }
+
+        val results = ArrayList<Pair<SpecialistAssignment, String>>()
+        for ((assign, job) in jobs) {
+            if (job.isCompleted && !job.isCancelled) {
+                try {
+                    results.add(job.await())
+                } catch (_: Exception) {}
+            } else {
+                job.cancel()
+                val partial = bridge.captureLatestTextNow(assign.slot)
+                // Penalize straggler latency so next round automatically lightens its load
+                slotAvgLatencyMs[assign.slot] = ((slotAvgLatencyMs[assign.slot] ?: 35_000L) + 45_000L).coerceAtMost(180_000L)
+                if (partial.length >= 40) {
+                    listener.onLog("  ~ Thu được bản nháp ${partial.length} ký tự từ ${assign.slot.shortLabel} (sẽ tự giảm tải vòng sau).")
+                    results.add(Pair(assign, partial))
+                } else {
+                    listener.onLog("  ~ Bỏ qua ${assign.slot.shortLabel} do phản hồi quá chậm (sẽ tự giảm tải vòng sau).")
+                }
+            }
+        }
+        results
+    }
+
     private fun getSpecialistRolesForPhase(stagePhase: String): List<String> {
         return when (stagePhase) {
             "TEST_FIX", "FINAL_QA" -> listOf(
-                "QA Soi lỗi Logic, Trạng thái & Dữ liệu",
-                "QA Soi lỗi UI, Cuộn màn hình & Luồng thao tác",
+                "QA Soi lỗi Logic lõi & Luồng trạng thái",
+                "QA Soi lỗi Dữ liệu, Lưu trữ & Đồng bộ",
+                "QA Soi lỗi UI, Cuộn màn hình & Thao tác 1 tay",
                 "QA Kiểm thử Hồi quy & Chống mất tính năng cũ",
                 "QA Soi lỗi Biên (null, rỗng, mất mạng, xoay màn hình)",
-                "Kỹ sư rà soát Build, Gradle/Manifest & Import thừa",
-                "Kỹ sư kiểm tra Rò rỉ bộ nhớ, Chạy nền & Hiệu năng",
+                "Kỹ sư Rà soát Build, Gradle/Manifest & Import thừa",
+                "Kỹ sư Kiểm tra Rò rỉ bộ nhớ, Chạy nền & Pin",
                 "Kỹ sư Bảo mật, Quyền truy cập & Xử lý ngoại lệ",
-                "Kiến trúc sư đánh giá Tổng thể theo Tiêu chí nghiệm thu"
+                "Kỹ sư Kiểm tra Tương thích màn hình & Đa thiết bị",
+                "Kiến trúc sư Nghiệm thu nhanh theo Tiêu chí đạt"
             )
             "UPGRADE_POLISH" -> listOf(
-                "Kỹ sư Tối ưu Hiệu năng, Pin & Tốc độ phản hồi",
-                "Thiết kế UI/UX Hiện đại & Trải nghiệm 1 tay",
+                "Kỹ sư Tối ưu Hiệu năng & Tốc độ phản hồi",
+                "Thiết kế UI/UX Hiện đại & Thao tác 1 tay",
                 "QA Kiểm tra An toàn & Hồi quy sau nâng cấp",
                 "Kỹ sư Tối ưu Kiến trúc & Dọn code sạch",
                 "Chuyên gia Tự động hóa & Tiện ích thông minh",
-                "QA Soi lỗi Biên & Tương thích đa thiết bị",
-                "Kỹ sư Quản lý Bộ nhớ, Cache & Chạy nền",
-                "Kỹ sư Kiểm duyệt Chất lượng & Thông báo người dùng"
+                "Kỹ sư Tối ưu Chạy nền, Pin & Bộ nhớ",
+                "QA Soi lỗi Biên & Trường hợp mạng chập chờn",
+                "Kỹ sư Thông báo, Phản hồi trạng thái & Loading",
+                "Kỹ sư Tương thích & Cấu hình Build sạch",
+                "Kiểm duyệt nhanh Tiêu chí nâng cấp"
             )
             else -> listOf(
-                "Kiến trúc sư Hệ thống & Mô hình dữ liệu",
-                "Thiết kế UI/UX Hiện đại & Trải nghiệm 1 tay",
+                "Kiến trúc sư Hệ thống & Cấu trúc Module",
+                "Kỹ sư Mô hình dữ liệu & Lưu trữ bền vững",
+                "Kỹ sư Logic nghiệp vụ chính",
+                "Thiết kế UI/UX Hiện đại & Thao tác 1 tay",
                 "QA Soi lỗi Biên & Chống hỏng tính năng cũ",
-                "Kỹ sư Logic nghiệp vụ & Xử lý API/Lưu trữ",
-                "Kỹ sư Tối ưu Hiệu năng, Bộ nhớ & Chạy nền",
-                "Kỹ sư Bảo mật, Quyền hệ thống & Ngoại lệ",
+                "Kỹ sư API, Mạng & Xử lý ngoại lệ",
+                "Kỹ sư Hiệu năng, Bộ nhớ & Chạy nền",
+                "Kỹ sư Bảo mật & Quyền hệ thống",
                 "Kỹ sư Cấu hình Build, Tài nguyên & Tương thích",
-                "Kỹ sư Kiểm thử Hồi quy & Nghiệm thu tiêu chí"
+                "QA Nghiệm thu nhanh Tiêu chí giai đoạn"
             )
         }
     }
 
     private fun buildTurboStageAssignments(
         specialists: List<AiSlot>,
+        slotAvgLatencyMs: Map<AiSlot, Long>,
         stage: RoadmapStage,
         masterGoal: String,
         architectureBlueprint: String,
@@ -988,19 +1058,38 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         cycle: Int
     ): List<SpecialistAssignment> {
         val roles = getSpecialistRolesForPhase(stage.phase)
-        return specialists.mapIndexed { idx, slot ->
+        // Adaptive Load Balancing: fastest slots get heavy roles + file attachment; slowest slots get lighter focused roles!
+        val orderedSlots = if (slotAvgLatencyMs.isNotEmpty()) {
+            specialists.sortedBy { slotAvgLatencyMs[it] ?: 25_000L }
+        } else {
+            specialists
+        }
+        val fastestMs = orderedSlots.firstOrNull()?.let { slotAvgLatencyMs[it] } ?: 25_000L
+        if (slotAvgLatencyMs.isNotEmpty() && orderedSlots.size >= 3) {
+            val fast = orderedSlots.first()
+            val slow = orderedSlots.last()
+            listener.onLog(
+                "[CÂN TẢI] Nhanh nhất: ${fast.shortLabel} (~${(slotAvgLatencyMs[fast] ?: 25000L) / 1000}s) nhận mảng nặng | " +
+                    "Chậm nhất: ${slow.shortLabel} (~${(slotAvgLatencyMs[slow] ?: 25000L) / 1000}s) tự giảm tải nhẹ."
+            )
+        }
+
+        return orderedSlots.mapIndexed { idx, slot ->
             val role = roles[idx % roles.size]
+            val slotMs = slotAvgLatencyMs[slot] ?: 25_000L
+            val isLightLoad = orderedSlots.size >= 3 && (idx >= orderedSlots.size - 1) && (slotMs > (fastestMs * 1.3).toLong() || slotMs >= 45_000L)
+            val bulletLimit = if (isLightLoad) 3 else 5
             val prompt = buildString {
                 append("VÒNG $cycle — GIAI ĐOẠN ${stage.stageNumber} [${stage.phase}]: ${stage.title}\n")
-                append("VAI TRÒ RIÊNG CỦA BẠN: $role\n")
+                append("VAI TRÒ RIÊNG CỦA BẠN: $role${if (isLightLoad) " (Chế độ phản hồi nhanh, gọn)" else ""}\n")
                 append("TIÊU CHÍ NGHIỆM THU: ${stage.acceptanceCriteria}\n")
-                append("YÊU CẦU TỔNG DỰ ÁN: ${masterGoal.take(600)}\n\n")
-                if (architectureBlueprint.isNotBlank()) {
+                append("YÊU CẦU TỔNG DỰ ÁN: ${masterGoal.take(if (isLightLoad) 350 else 600)}\n\n")
+                if (architectureBlueprint.isNotBlank() && !isLightLoad) {
                     append("### Kiến trúc gốc đã chốt\n").append(architectureBlueprint.take(600)).append("\n\n")
                 }
                 if (projectFileTree.isNotBlank()) {
                     append("### Cây thư mục file code THỰC TẾ (chỉ đích danh đúng tên file bên dưới)\n")
-                    append(projectFileTree.take(1500)).append("\n\n")
+                    append(projectFileTree.take(if (isLightLoad) 700 else 1500)).append("\n\n")
                 }
                 if (deferredBacklog.isNotEmpty() && idx == 0) {
                     append("### Việc hoãn từ vòng trước (nếu khớp giai đoạn này thì gộp xử lý)\n")
@@ -1008,11 +1097,11 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
                     append("\n")
                 }
                 if (latestCoderData.isNotBlank()) {
-                    append("### Tóm tắt mới nhất từ Coder\n").append(latestCoderData.take(2200)).append("\n\n")
+                    append("### Tóm tắt mới nhất từ Coder\n").append(latestCoderData.take(if (isLightLoad) 1000 else 2200)).append("\n\n")
                 }
-                append("NHIỆM VỤ: Phân tích ngắn gọn, sắc bén đúng mảng [$role] (tối đa 5 gạch đầu dòng cụ thể kèm tên file/hàm thực tế). Không viết dài dòng, không hỏi lại người dùng.")
+                append("NHIỆM VỤ: Phân tích sắc bén đúng mảng [$role] (tối đa $bulletLimit gạch đầu dòng cụ thể kèm tên file/hàm thực tế). Không viết dài dòng, không hỏi lại người dùng.")
             }
-            SpecialistAssignment(slot = slot, domainRole = role, prompt = prompt, attachLatestFile = true)
+            SpecialistAssignment(slot = slot, domainRole = role, prompt = prompt, attachLatestFile = !isLightLoad)
         }
     }
 
