@@ -1,6 +1,7 @@
 package com.dnt.aiorchestrator
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -17,6 +18,9 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -40,6 +44,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.webkit.WebViewCompat
 import com.dnt.aiorchestrator.engine.InputFileProcessor
 import com.dnt.aiorchestrator.engine.OrchestratorEngine
 import com.dnt.aiorchestrator.engine.ProcessedInputFile
@@ -53,6 +58,9 @@ import com.dnt.aiorchestrator.model.SlotProfileConfig
 import com.dnt.aiorchestrator.model.SlotWorkStyle
 import com.dnt.aiorchestrator.model.WorkMode
 import com.dnt.aiorchestrator.service.OrchestratorForegroundService
+import com.dnt.aiorchestrator.storage.FlightRecorder
+import com.dnt.aiorchestrator.storage.LogFilter
+import com.dnt.aiorchestrator.storage.LogSeverity
 import com.dnt.aiorchestrator.storage.PrefsManager
 import com.dnt.aiorchestrator.storage.ProjectStore
 import com.dnt.aiorchestrator.updater.AppUpdateManager
@@ -75,13 +83,14 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var webBridge: AiWebBridge
     private lateinit var engine: OrchestratorEngine
     private lateinit var updateManager: AppUpdateManager
+    private lateinit var flightRecorder: FlightRecorder
 
     private var activeWebSlot: AiSlot = AiSlot.SLOT_1
     private var editingConfigSlot: AiSlot = AiSlot.SLOT_1
     private var activeArchiveSubTab: Int = 0
+    private var activeLogFilter: LogFilter = LogFilter.ALL
     private var advancedExpanded: Boolean = false
     private var pipelineJob: Job? = null
-    private val logBuilder = StringBuilder()
     private val attachedInputs = ArrayList<ProcessedInputFile>()
 
     private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -146,6 +155,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var subPanelLogs: LinearLayout
     private lateinit var containerSavedProjects: LinearLayout
     private lateinit var containerZipHistory: LinearLayout
+    private lateinit var btnLogFilterAll: Button
+    private lateinit var btnLogFilterJourney: Button
+    private lateinit var btnLogFilterZip: Button
+    private lateinit var btnLogFilterErrors: Button
+    private lateinit var tvLogStats: TextView
     private lateinit var tvLogConsole: TextView
     private lateinit var scrollLogs: ScrollView
 
@@ -179,6 +193,8 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
         prefs = PrefsManager(this)
         projectStore = ProjectStore(this)
+        flightRecorder = FlightRecorder(this)
+        flightRecorder.loadPersistedLogs()
         webBridge = AiWebBridge(this) { msg -> onLog(msg) }
         engine = OrchestratorEngine(webBridge, prefs, projectStore, this)
         updateManager = AppUpdateManager(this)
@@ -274,6 +290,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         subPanelLogs = findViewById(R.id.subPanelLogs)
         containerSavedProjects = findViewById(R.id.containerSavedProjects)
         containerZipHistory = findViewById(R.id.containerZipHistory)
+        btnLogFilterAll = findViewById(R.id.btnLogFilterAll)
+        btnLogFilterJourney = findViewById(R.id.btnLogFilterJourney)
+        btnLogFilterZip = findViewById(R.id.btnLogFilterZip)
+        btnLogFilterErrors = findViewById(R.id.btnLogFilterErrors)
+        tvLogStats = findViewById(R.id.tvLogStats)
         tvLogConsole = findViewById(R.id.tvLogConsole)
         scrollLogs = findViewById(R.id.scrollLogs)
 
@@ -713,15 +734,22 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
         btnSubTabLogs.setOnClickListener {
             switchArchiveSubTab(2)
-            scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+            renderLogConsole(scrollToBottom = true)
         }
+
+        btnLogFilterAll.setOnClickListener { setLogFilter(LogFilter.ALL) }
+        btnLogFilterJourney.setOnClickListener { setLogFilter(LogFilter.JOURNEY) }
+        btnLogFilterZip.setOnClickListener { setLogFilter(LogFilter.FILE_ZIP) }
+        btnLogFilterErrors.setOnClickListener { setLogFilter(LogFilter.ERRORS) }
 
         findViewById<Button>(R.id.btnCopyLogs).setOnClickListener { copyDiagnosticLogsToClipboard() }
         findViewById<Button>(R.id.btnExportReport).setOnClickListener { exportAndShareReport() }
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
-            logBuilder.clear()
-            tvLogConsole.text = "Đã xóa nhật ký."
+            flightRecorder.clear()
+            renderLogConsole(scrollToBottom = false)
+            toast("Đã xóa toàn bộ nhật ký hành trình.")
         }
+        renderLogConsole(scrollToBottom = false)
 
         findViewById<Button>(R.id.btnSaveGeneralSettings).setOnClickListener {
             syncMaxCyclesUi(etMaxCycles.text.toString().toIntOrNull() ?: 5)
@@ -1221,21 +1249,46 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         val activeSlots = prefs.getActiveSlots()
         val liveUrls = webBridge.getCurrentUrlsMap(activeSlots)
         val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        val wvPkg = try { WebViewCompat.getCurrentWebViewPackage(this) } catch (_: Exception) { null }
+        val wvInfo = if (wvPkg != null) "${wvPkg.packageName} v${wvPkg.versionName}" else "không rõ"
+        val ramStr = try {
+            val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            "${mi.availMem / (1024 * 1024)} MB trống / ${mi.totalMem / (1024 * 1024)} MB tổng"
+        } catch (_: Exception) { "không rõ" }
+        val (totalLines, errCount, warnCount) = flightRecorder.getStats()
+        val sessionFiles = webBridge.getSessionFilesDir().listFiles()
+            ?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+        val fileTimeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
         return buildString {
-            append("=== GEMINI FLOW - DNT DIAGNOSTIC LOG (v${updateManager.getCurrentVersionName()}) ===\n")
-            append("Thời gian: $nowStr\n")
-            append("Chế độ: ${if (prefs.workMode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN"}\n")
-            append("Số vòng: ${prefs.maxCycles} | Chạy đủ vòng: ${if (prefs.runFullCycles) "BẬT" else "TẮT"}\n")
+            append("=== GEMINI FLOW - DNT FLIGHT RECORDER (v${updateManager.getCurrentVersionName()}) ===\n")
+            append("Thời gian xuất: $nowStr\n")
+            append("Thiết bị: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
+            append("WebView: $wvInfo | Multi-Profile: ${if (webBridge.isMultiProfileSupported()) "BẬT" else "KHÔNG HỖ TRỢ"}\n")
+            append("RAM: $ramStr | Thống kê log: $totalLines dòng, $errCount lỗi, $warnCount cảnh báo\n")
+            append("Chế độ: ${if (prefs.workMode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN"} | Số vòng: ${prefs.maxCycles} | Chạy đủ vòng: ${if (prefs.runFullCycles) "BẬT" else "TẮT"}\n")
             append("Đội hình (${activeSlots.size} TK): Manager=${prefs.getManagerSlot().shortLabel}, Coder=${prefs.getCoderSlot().shortLabel}, Chuyên gia=${prefs.getSpecialistSlots().joinToString(",") { it.shortLabel }}\n")
-            append("Multi-Profile WebView: ${if (webBridge.isMultiProfileSupported()) "BẬT" else "KHÔNG HỖ TRỢ"}\n")
-            append("--- TRẠNG THÁI TỪNG AI ---\n")
+            append("\n--- TRẠNG THÁI TỪNG AI ---\n")
             for (s in activeSlots) {
                 val cfg = prefs.getSlotConfig(s)
                 val curUrl = liveUrls[s.name] ?: cfg.url
                 append("- ${s.shortLabel}: Model=${cfg.geminiModel.labelVi} | Mode=${cfg.webMode.labelVi} | URL=$curUrl\n")
             }
-            append("\n--- NHẬT KÝ HỆ THỐNG ---\n")
-            append(logBuilder.toString().ifBlank { "(Chưa có nhật ký chạy)" })
+            append("\n--- KHO FILE PHIÊN HIỆN TẠI (${sessionFiles.size} tệp) ---\n")
+            if (sessionFiles.isEmpty()) {
+                append("(Chưa có file nào trong session_files/)\n")
+            } else {
+                for (f in sessionFiles.take(30)) {
+                    val kb = (f.length() / 1024).coerceAtLeast(1)
+                    append("- ${f.name} | ${kb} KB | ${fileTimeFmt.format(Date(f.lastModified()))}\n")
+                }
+            }
+            append("\n--- NHẬT KÝ HÀNH TRÌNH CHI TIẾT (CHƯA LỌC) ---\n")
+            append(flightRecorder.getAllFormattedText().ifBlank { "(Chưa có nhật ký chạy)" })
         }
     }
 
@@ -1300,13 +1353,64 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
     }
 
+    private fun setLogFilter(filter: LogFilter) {
+        activeLogFilter = filter
+        val activeBg = ContextCompat.getColor(this, R.color.primary)
+        val idleBg = Color.parseColor("#E2E8F0")
+        val idleText = Color.parseColor("#334155")
+        val pairs = listOf(
+            LogFilter.ALL to btnLogFilterAll,
+            LogFilter.JOURNEY to btnLogFilterJourney,
+            LogFilter.FILE_ZIP to btnLogFilterZip,
+            LogFilter.ERRORS to btnLogFilterErrors
+        )
+        for ((f, btn) in pairs) {
+            val selected = f == filter
+            btn.backgroundTintList = ColorStateList.valueOf(if (selected) activeBg else idleBg)
+            btn.setTextColor(if (selected) Color.WHITE else idleText)
+            btn.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+        renderLogConsole(scrollToBottom = true)
+    }
+
+    private fun renderLogConsole(scrollToBottom: Boolean) {
+        val (total, errs, warns) = flightRecorder.getStats()
+        val filtered = flightRecorder.getFilteredEntries(activeLogFilter)
+        tvLogStats.text = "Hiển thị ${filtered.size}/$total dòng • $errs lỗi • $warns cảnh báo (Tự lưu lịch sử)"
+        btnSubTabLogs.text = if (errs > 0) "Nhật ký ($errs lỗi)" else "Nhật ký ($total)"
+        if (filtered.isEmpty()) {
+            tvLogConsole.text = if (total == 0) "Chưa có nhật ký chạy." else "Không có dòng nào khớp bộ lọc hiện tại."
+            return
+        }
+        val sb = SpannableStringBuilder()
+        for (entry in filtered) {
+            val start = sb.length
+            sb.append(entry.formatted()).append("\n")
+            val color = when (entry.severity) {
+                LogSeverity.ERROR -> Color.parseColor("#FCA5A5")
+                LogSeverity.WARN -> Color.parseColor("#FCD34D")
+                LogSeverity.FILE -> Color.parseColor("#6EE7B7")
+                LogSeverity.PHASE -> Color.parseColor("#7DD3FC")
+                LogSeverity.TRACE -> Color.parseColor("#94A3B8")
+                LogSeverity.INFO -> Color.parseColor("#E2E8F0")
+            }
+            sb.setSpan(ForegroundColorSpan(color), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        tvLogConsole.text = sb
+        if (scrollToBottom && activeArchiveSubTab == 2) {
+            scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
     override fun onLog(line: String) {
-        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        flightRecorder.record(line)
         runOnUiThread {
-            logBuilder.append("[").append(time).append("] ").append(line).append("\n")
-            tvLogConsole.text = logBuilder.toString()
             if (activeArchiveSubTab == 2) {
-                scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+                renderLogConsole(scrollToBottom = true)
+            } else {
+                val (total, errs, warns) = flightRecorder.getStats()
+                tvLogStats.text = "$total dòng • $errs lỗi • $warns cảnh báo (Tự lưu lịch sử)"
+                btnSubTabLogs.text = if (errs > 0) "Nhật ký ($errs lỗi)" else "Nhật ký ($total)"
             }
         }
     }

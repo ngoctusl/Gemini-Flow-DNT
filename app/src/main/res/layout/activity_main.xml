@@ -54,7 +54,7 @@
             android:paddingEnd="11dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="v1.0.27"
+            android:text="v1.0.28"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -784,6 +784,83 @@
                         android:textSize="12sp" />
                 </LinearLayout>
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="6dp">
+
+                    <Button
+                        android:id="@+id/btnLogFilterAll"
+                        android:layout_width="0dp"
+                        android:layout_height="30dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:padding="0dp"
+                        android:backgroundTint="@color/primary"
+                        android:text="Tất cả"
+                        android:textColor="@android:color/white"
+                        android:textAllCaps="false"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnLogFilterJourney"
+                        android:layout_width="0dp"
+                        android:layout_height="30dp"
+                        android:layout_weight="1.15"
+                        android:layout_marginStart="4dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:padding="0dp"
+                        android:backgroundTint="#E2E8F0"
+                        android:text="Hành trình"
+                        android:textColor="#334155"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnLogFilterZip"
+                        android:layout_width="0dp"
+                        android:layout_height="30dp"
+                        android:layout_weight="1.05"
+                        android:layout_marginStart="4dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:padding="0dp"
+                        android:backgroundTint="#E2E8F0"
+                        android:text="File/ZIP"
+                        android:textColor="#334155"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnLogFilterErrors"
+                        android:layout_width="0dp"
+                        android:layout_height="30dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="4dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:padding="0dp"
+                        android:backgroundTint="#E2E8F0"
+                        android:text="Lỗi/CB"
+                        android:textColor="#334155"
+                        android:textAllCaps="false"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvLogStats"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="0 dòng • 0 lỗi • 0 cảnh báo (Tự lưu lịch sử phiên)"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11sp" />
+
                 <ScrollView
                     android:id="@+id/scrollLogs"
                     android:layout_width="match_parent"
@@ -800,6 +877,7 @@
                         android:lineSpacingExtra="2dp"
                         android:text="Chưa có nhật ký chạy."
                         android:textColor="@color/console_text"
+                        android:textIsSelectable="true"
                         android:textSize="11sp" />
                 </ScrollView>
             </LinearLayout>
@@ -1166,7 +1244,7 @@
                             android:paddingEnd="9dp"
                             android:paddingTop="3dp"
                             android:paddingBottom="3dp"
-                            android:text="v1.0.27"
+                            android:text="v1.0.28"
                             android:textColor="@color/primary"
                             android:textSize="11sp"
                             android:textStyle="bold" />

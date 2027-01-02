@@ -83,7 +83,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.27)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.28)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -287,6 +287,7 @@ class OrchestratorEngine(
 
             for (cycle in 1..maxCycles) {
                 if (cancelled) return
+                val cycleStartMs = System.currentTimeMillis()
                 val baseProgress = 12 + (((cycle - 1) * 84) / maxCycles)
 
                 // Smart Context Reset: refresh Specialist chats every 3 rounds to prevent context bloat
@@ -653,8 +654,12 @@ class OrchestratorEngine(
                             listener.onLog("[SAU VÁ NÓNG] ${latestDiffReport?.humanBadge}")
                         }
                     }
+                } else {
+                    listener.onLog("[WARN] Vòng $cycle: Không thu được file .zip mới từ ${coderSlot.shortLabel} (file hiện tại: ${latestCodeFile?.name ?: "chưa có"} | độ dài phản hồi Coder=${latestCoderData.length} ký tự).")
                 }
 
+                val cycleElapsedSec = (System.currentTimeMillis() - cycleStartMs) / 1000L
+                listener.onLog("[PHASE] Hoàn tất Vòng $cycle/$maxCycles trong ${cycleElapsedSec}s | file=${latestCodeFile?.name ?: "chưa có"} | diff=${latestDiffReport?.humanBadge ?: "n/a"}")
                 completedCycles = cycle
                 val humanSummary = buildHumanReadableCycleSummary(
                     cycle = cycle,
@@ -714,7 +719,12 @@ class OrchestratorEngine(
         } catch (e: Exception) {
             if (!cancelled) {
                 val msg = e.message ?: "Lỗi không xác định trong quá trình điều phối."
-                listener.onLog("LỖI: $msg")
+                val frames = e.stackTrace
+                    .filter { it.className.startsWith("com.dnt.aiorchestrator") }
+                    .ifEmpty { e.stackTrace.take(5) }
+                    .take(5)
+                    .joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                listener.onLog("[ERR] Ngoại lệ ${e.javaClass.simpleName}: $msg | trace=$frames")
                 listener.onError(msg)
             }
         }

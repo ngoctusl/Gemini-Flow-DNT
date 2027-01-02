@@ -3,6 +3,9 @@ package com.dnt.aiorchestrator.web
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import android.os.Handler
 import android.os.Looper
@@ -11,7 +14,10 @@ import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.ConsoleMessage
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -42,6 +48,7 @@ class AiWebBridge(
     private val pendingUploadFile = LinkedHashMap<AiSlot, File>()
     private val lastFileBySlot = LinkedHashMap<AiSlot, File>()
     private val ioExecutor = Executors.newCachedThreadPool()
+    private val lastConsoleErrMs = LinkedHashMap<AiSlot, Long>()
 
     @Volatile
     private var latestCapturedFile: File? = null
@@ -109,39 +116,176 @@ class AiWebBridge(
     suspend fun tryCaptureLatestFileFromReply(slot: AiSlot): File? {
         val wv = webViews[slot] ?: return latestCapturedFile
         val beforeTs = latestCapturedFile?.lastModified() ?: 0L
+        val triggerStartMs = System.currentTimeMillis()
+        onLog("[ZIP] [${slot.shortLabel}] Bắt đầu quét thẻ tải .zip trong phản hồi (chờ tối đa 16s)...")
         val js = """
             (function() {
               try {
-                var nodes = document.querySelectorAll('model-response, message-content, [data-message-author-role="assistant"], .markdown');
-                var scope = nodes.length > 0 ? nodes[nodes.length - 1] : document;
-                var candidates = scope.querySelectorAll('a[download], a[href*=".zip"], a[href*="/download"], button, [role="button"]');
-                for (var i = candidates.length - 1; i >= 0; i--) {
-                  var el = candidates[i];
-                  var txt = ((el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '')).toLowerCase();
-                  var href = (el.getAttribute('href') || '').toLowerCase();
-                  var isFile = el.hasAttribute('download') ||
-                    href.indexOf('.zip') >= 0 || href.indexOf('download') >= 0 ||
-                    txt.indexOf('.zip') >= 0 || txt.indexOf('.kt') >= 0 || txt.indexOf('.dart') >= 0 ||
-                    txt.indexOf('.py') >= 0 || txt.indexOf('.html') >= 0 || txt.indexOf('tải xuống') >= 0 ||
-                    txt.indexOf('download') >= 0;
-                  if (isFile && el.offsetParent !== null) {
-                    el.click();
-                    AndroidAiBridge.onStatus('Đã tự bấm tải file từ phản hồi: ' + (txt || href).slice(0, 60));
+                function isVis(el) {
+                  if (!el) return false;
+                  var r = el.getBoundingClientRect();
+                  return r.width > 0 && r.height > 0;
+                }
+                function getLabel(el) {
+                  return ((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).toLowerCase().trim();
+                }
+
+                var nodes = document.querySelectorAll('model-response, message-content, [data-message-author-role="assistant"]');
+                var scopes = [];
+                if (nodes.length > 0) scopes.push(nodes[nodes.length - 1]);
+                if (nodes.length > 1) scopes.push(nodes[nodes.length - 2]);
+                if (scopes.length === 0) scopes.push(document);
+
+                for (var sc = 0; sc < scopes.length; sc++) {
+                  var scope = scopes[sc];
+
+                  // Priority 1: Direct .zip / download links (including blob: and googleusercontent)
+                  var links = scope.querySelectorAll('a[download], a[href*=".zip"], a[href*="download"], a[href^="blob:"]');
+                  for (var li = links.length - 1; li >= 0; li--) {
+                    var a = links[li];
+                    if (!isVis(a)) continue;
+                    var href = (a.getAttribute('href') || '').trim();
+                    var atxt = getLabel(a);
+                    if (href.indexOf('blob:') === 0) {
+                      fetch(href).then(function(r) { return r.blob(); }).then(function(b) {
+                        var fr = new FileReader();
+                        fr.onloadend = function() {
+                          var fn = a.getAttribute('download') || (atxt.indexOf('.zip') >= 0 ? atxt.split(/\s+/)[0] : 'ai_output.zip');
+                          AndroidAiBridge.onBlobFileCaptured(fn, String(fr.result || ''));
+                        };
+                        fr.readAsDataURL(b);
+                      }).catch(function() { a.click(); });
+                      AndroidAiBridge.onStatus('Đang tải trực tiếp file blob từ phản hồi...');
+                      return;
+                    }
+                    a.click();
+                    AndroidAiBridge.onStatus('Đã tự bấm link tải file: ' + (atxt || href).slice(0, 60));
                     return;
                   }
+
+                  // Priority 2: Gemini Web File Chips & Download icon buttons
+                  var chips = scope.querySelectorAll('button, [role="button"], [tabindex="0"], mat-icon[fonticon="download"], mat-icon[data-mat-icon-name="download"]');
+                  for (var ci = chips.length - 1; ci >= 0; ci--) {
+                    var el = chips[ci];
+                    if (!isVis(el)) continue;
+                    var txt = getLabel(el);
+                    var isDlIcon = (el.tagName === 'MAT-ICON');
+                    var looksZip = txt.indexOf('.zip') >= 0 || txt.indexOf('tải xuống') >= 0 || txt.indexOf('download') >= 0 || txt.indexOf('tải tệp') >= 0 || isDlIcon;
+                    if (!looksZip) continue;
+                    var target = isDlIcon ? (el.closest('button, a, [role="button"]') || el) : el;
+                    target.click();
+                    AndroidAiBridge.onStatus('Đã tự bấm nút/thẻ tải file ZIP: ' + (txt || 'download').slice(0, 60));
+                    return;
+                  }
+
+                  // Priority 3: Any text node showing *.zip inside a clickable card
+                  var allEls = scope.querySelectorAll('span, div, p');
+                  var zipTextHits = 0;
+                  for (var ei = allEls.length - 1; ei >= 0; ei--) {
+                    var cel = allEls[ei];
+                    if (cel.children.length > 3 || !isVis(cel)) continue;
+                    var ctxt = (cel.innerText || '').trim();
+                    if (ctxt.length >= 5 && ctxt.length <= 120 && ctxt.toLowerCase().indexOf('.zip') >= 0) {
+                      zipTextHits++;
+                      var clickParent = cel.closest('a, button, [role="button"], [tabindex]') || cel;
+                      clickParent.click();
+                      AndroidAiBridge.onStatus('[ZIP] Đã tự bấm thẻ file ZIP (Tầng 3): ' + ctxt.slice(0, 60));
+                      return;
+                    }
+                  }
                 }
-              } catch (e) {}
+                var lastScope = scopes[0];
+                var allA = lastScope.querySelectorAll('a[href]');
+                var allB = lastScope.querySelectorAll('button, [role="button"]');
+                var sampleA = [];
+                for (var sa = Math.max(0, allA.length - 3); sa < allA.length; sa++) {
+                  sampleA.push((allA[sa].innerText || allA[sa].getAttribute('href') || '').trim().slice(0, 40));
+                }
+                var rawTxt = (lastScope.innerText || '');
+                var hasZipWord = rawTxt.toLowerCase().indexOf('.zip') >= 0;
+                AndroidAiBridge.onStatus('[DOM] Không khớp thẻ tải ZIP | scopes=' + scopes.length + ' | a=' + allA.length + ' | btn=' + allB.length + ' | textHasZip=' + hasZipWord + ' | sampleA=' + sampleA.join('; '));
+              } catch (e) {
+                AndroidAiBridge.onStatus('[DOM] Lỗi quét thẻ ZIP: ' + e.message);
+              }
             })();
         """.trimIndent()
         mainHandler.post { wv.evaluateJavascript(js, null) }
-        for (i in 1..9) {
+        // Wait up to 16 seconds for multi-MB ZIP capture via DownloadListener or blob hook
+        for (i in 1..32) {
             delay(500L)
             val cur = latestCapturedFile
             if (cur != null && cur.lastModified() > beforeTs && cur.length() > 0) {
+                val waitSec = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - triggerStartMs) / 1000.0)
+                onLog("[ZIP] [${slot.shortLabel}] Thu thành công sau ${waitSec}s: ${cur.name} (${cur.length() / 1024} KB)")
                 return cur
             }
         }
+        onLog("[ZIP] [${slot.shortLabel}] Hết 16s chờ WebView — chuyển sang quét dự phòng thư mục Download/ (3 phút gần đây)...")
+        val fromDownloads = importRecentZipFromDownloads(triggerStartMs - 180_000L)
+        if (fromDownloads != null) {
+            latestCapturedFile = fromDownloads
+            lastFileBySlot[slot] = fromDownloads
+            onLog("[ZIP] [${slot.shortLabel}] Đã đồng bộ file ZIP mới từ thư mục Download (kiểu GitHub Push): ${fromDownloads.name} (${fromDownloads.length() / 1024} KB)")
+            return fromDownloads
+        }
+        onLog("[WARN] [${slot.shortLabel}] Không thu được file .zip mới nào (cả WebView lẫn Download/).")
         return latestCapturedFile
+    }
+
+    private fun importRecentZipFromDownloads(minModifiedMs: Long): File? {
+        return try {
+            val dir = getSessionFilesDir()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val projection = arrayOf(
+                    MediaStore.Downloads._ID,
+                    MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.DATE_MODIFIED
+                )
+                val selection = "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+                val args = arrayOf("%.zip")
+                val sort = "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+                context.contentResolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    args,
+                    sort
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(0)
+                        val name = cursor.getString(1) ?: return null
+                        val modSec = cursor.getLong(2)
+                        val modMs = modSec * 1000L
+                        if (modMs >= minModifiedMs) {
+                            val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                            val target = File(dir, "dl_${modSec}_$safeName")
+                            if (!target.exists()) {
+                                val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString())
+                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                    target.outputStream().use { out -> input.copyTo(out) }
+                                }
+                            }
+                            if (target.exists() && target.length() > 0) return target
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val newest = dlDir?.listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) && it.lastModified() >= minModifiedMs }
+                    ?.maxByOrNull { it.lastModified() }
+                if (newest != null) {
+                    val safeName = newest.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val target = File(dir, "dl_${newest.lastModified()}_$safeName")
+                    if (!target.exists()) newest.copyTo(target, overwrite = true)
+                    if (target.exists() && target.length() > 0) return target
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun isMultiProfileSupported(): Boolean {
@@ -193,6 +337,34 @@ class AiWebBridge(
                         }
                     } catch (_: Exception) {}
                 }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        val host = request.url?.host ?: "?"
+                        onLog("[WEB_ERR] [${slot.shortLabel}] Lỗi tải trang ($host): code=${error?.errorCode} ${error?.description}")
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?
+                ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
+                    val code = errorResponse?.statusCode ?: 0
+                    val isMain = request?.isForMainFrame == true
+                    val reqUrl = request?.url?.toString() ?: ""
+                    if (code >= 400 && (isMain || reqUrl.contains("download", ignoreCase = true) || reqUrl.contains(".zip", ignoreCase = true))) {
+                        val host = request?.url?.host ?: "?"
+                        val path = (request?.url?.path ?: "").take(60)
+                        onLog("[WEB_ERR] [${slot.shortLabel}] HTTP $code tại $host$path")
+                    }
+                }
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(
@@ -208,19 +380,34 @@ class AiWebBridge(
                     }
                     return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
                 }
-            }
-            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    val cookieStr = try {
-                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                            WebViewCompat.getProfile(this).cookieManager.getCookie(url)
-                        } else {
-                            CookieManager.getInstance().getCookie(url)
+
+                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                    if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        val now = System.currentTimeMillis()
+                        val prev = lastConsoleErrMs[slot] ?: 0L
+                        if (now - prev >= 5000L) {
+                            lastConsoleErrMs[slot] = now
+                            val msg = (consoleMessage.message() ?: "").replace("\n", " ").take(150)
+                            if (msg.isNotBlank()) {
+                                onLog("[WEB_ERR] [${slot.shortLabel}] JS Console: $msg")
+                            }
                         }
-                    } catch (_: Exception) {
-                        null
                     }
-                    downloadFileSilently(slot, url, userAgent, contentDisposition, mimeType, cookieStr)
+                    return super.onConsoleMessage(consoleMessage)
+                }
+            }
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+                val scheme = url.substringBefore(":", "unknown")
+                val host = try { Uri.parse(url).host ?: "local" } catch (_: Exception) { "local" }
+                onLog("[ZIP] [${slot.shortLabel}] DownloadListener kích hoạt | scheme=$scheme | host=$host | mime=${mimeType ?: "?"} | len=$contentLength | disp=${(contentDisposition ?: "").take(80)}")
+                if (url.startsWith("blob:", ignoreCase = true)) {
+                    val guessedName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                        .ifBlank { "ai_output.zip" }
+                    captureBlobUrlInWebView(this, url, guessedName)
+                } else if (url.startsWith("http://") || url.startsWith("https://")) {
+                    downloadFileSilently(slot, this, url, userAgent, contentDisposition, mimeType)
+                } else {
+                    onLog("[WARN] [${slot.shortLabel}] Bỏ qua URL tải không hỗ trợ: scheme=$scheme")
                 }
             }
             addJavascriptInterface(JsCallback(slot), "AndroidAiBridge")
@@ -466,14 +653,22 @@ class AiWebBridge(
     ): String {
         var lastReply = ""
         val totalAttempts = if (allowPromptResend) maxRetries.coerceIn(0, 4) + 1 else 1
+        val promptPreview = prompt.replace("\n", " ").replace(Regex("\\s+"), " ").trim().take(100)
+        val attachDesc = if (attachFile != null && attachFile.exists()) "${attachFile.name} (${attachFile.length() / 1024} KB)" else "không"
         for (attempt in 1..totalAttempts) {
+            val attemptStart = System.currentTimeMillis()
+            onLog("[AI] Gửi -> ${slot.shortLabel} (lần $attempt/$totalAttempts) | ${prompt.length} ký tự | đính kèm=$attachDesc | stable=${stableSeconds}s | timeout=${timeoutMs / 1000}s | "${promptPreview}..."")
             if (attachFile != null && attachFile.exists()) {
                 attachFileToSlot(slot, attachFile)
                 delay(1800L)
             }
             val reply = sendPromptAndWait(slot, prompt, stableSeconds, timeoutMs)
+            val elapsedSec = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - attemptStart) / 1000.0)
+            val isErr = isErrorOrEmptyReply(reply)
+            val replyPreview = reply.replace("\n", " ").replace(Regex("\\s+"), " ").trim().take(120)
+            onLog("[AI] <- ${slot.shortLabel} xong sau ${elapsedSec}s | ${reply.length} ký tự | lỗi=$isErr | "${replyPreview}"")
             lastReply = reply
-            if (!isErrorOrEmptyReply(reply)) {
+            if (!isErr) {
                 return reply
             }
             if (!allowPromptResend) {
@@ -542,6 +737,7 @@ class AiWebBridge(
                 var inputs = document.querySelectorAll('input[type="file"]');
                 if (inputs.length > 0) {
                   inputs[inputs.length - 1].click();
+                  AndroidAiBridge.onStatus('[FILE] Đã kích hoạt trực tiếp input[type=file] (số lượng=' + inputs.length + ').');
                   return;
                 }
                 var btns = document.querySelectorAll('button, [role="button"]');
@@ -550,53 +746,119 @@ class AiWebBridge(
                   var txt = ((b.innerText || b.getAttribute('aria-label') || b.getAttribute('title') || '')).toLowerCase();
                   if ((txt.indexOf('upload') >= 0 || txt.indexOf('tải tệp') >= 0 || txt.indexOf('đính kèm') >= 0 || txt.indexOf('add file') >= 0 || txt.indexOf('thêm tệp') >= 0) && b.offsetParent !== null) {
                     b.click();
+                    AndroidAiBridge.onStatus('[FILE] Đã bấm nút đính kèm trên web: ' + txt.slice(0, 40));
                     setTimeout(function() {
                       var ins = document.querySelectorAll('input[type="file"]');
-                      if (ins.length > 0) ins[ins.length - 1].click();
+                      if (ins.length > 0) {
+                        ins[ins.length - 1].click();
+                      } else {
+                        AndroidAiBridge.onStatus('[WARN] Đã bấm nút đính kèm nhưng không thấy input[type=file] xuất hiện.');
+                      }
                     }, 450);
                     return;
                   }
                 }
+                AndroidAiBridge.onStatus('[WARN] Không tìm thấy nút đính kèm hoặc input[type=file] trên DOM!');
               } catch (e) {}
             })();
         """.trimIndent()
         mainHandler.post { wv.evaluateJavascript(js, null) }
     }
 
+    private fun captureBlobUrlInWebView(wv: WebView, blobUrl: String, fileName: String) {
+        val qUrl = JSONObject.quote(blobUrl)
+        val qName = JSONObject.quote(fileName)
+        val js = """
+            (function() {
+              try {
+                fetch($qUrl).then(function(r) { return r.blob(); }).then(function(b) {
+                  var fr = new FileReader();
+                  fr.onloadend = function() {
+                    AndroidAiBridge.onBlobFileCaptured($qName, String(fr.result || ''));
+                  };
+                  fr.readAsDataURL(b);
+                }).catch(function(err) {
+                  AndroidAiBridge.onStatus('Lỗi đọc blob tải xuống: ' + err);
+                });
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        mainHandler.post { wv.evaluateJavascript(js, null) }
+    }
+
+    private fun getCookieForUrl(wv: WebView, url: String): String? {
+        return try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                WebViewCompat.getProfile(wv).cookieManager.getCookie(url)
+            } else {
+                CookieManager.getInstance().getCookie(url)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun downloadFileSilently(
         slot: AiSlot,
-        url: String,
+        wv: WebView,
+        initialUrl: String,
         userAgent: String?,
         contentDisposition: String?,
-        mimeType: String?,
-        cookieHeader: String?
+        mimeType: String?
     ) {
         ioExecutor.execute {
             try {
-                val dir = File(context.filesDir, "session_files")
-                if (!dir.exists()) dir.mkdirs()
-                val rawName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val target = File(dir, "${System.currentTimeMillis()}_$rawName")
-
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 15000
-                    readTimeout = 30000
-                    if (!userAgent.isNullOrBlank()) setRequestProperty("User-Agent", userAgent)
-                    if (!cookieHeader.isNullOrBlank()) setRequestProperty("Cookie", cookieHeader)
+                val dir = getSessionFilesDir()
+                var currentUrl = initialUrl
+                var finalConn: HttpURLConnection? = null
+                for (hop in 0..5) {
+                    val cookieHeader = getCookieForUrl(wv, currentUrl)
+                    val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 45000
+                        if (!userAgent.isNullOrBlank()) setRequestProperty("User-Agent", userAgent)
+                        if (!cookieHeader.isNullOrBlank()) setRequestProperty("Cookie", cookieHeader)
+                    }
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val loc = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        if (loc.isNullOrBlank()) break
+                        val nextUrl = URL(URL(currentUrl), loc).toString()
+                        val nextHost = try { URL(nextUrl).host } catch (_: Exception) { "?" }
+                        onLog("[ZIP] [${slot.shortLabel}] Redirect hop $hop: HTTP $code -> $nextHost | cookie=${!cookieHeader.isNullOrBlank()}")
+                        currentUrl = nextUrl
+                    } else {
+                        finalConn = conn
+                        break
+                    }
                 }
-                if (conn.responseCode in 200..299) {
-                    conn.inputStream.use { input ->
+                if (finalConn != null && finalConn.responseCode in 200..299) {
+                    val respContentType = finalConn.contentType ?: mimeType ?: "unknown"
+                    val disp = finalConn.getHeaderField("Content-Disposition") ?: contentDisposition
+                    val rawName = URLUtil.guessFileName(currentUrl, disp, respContentType)
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    if (respContentType.startsWith("text/html", ignoreCase = true)) {
+                        onLog("[WARN] [${slot.shortLabel}] Máy chủ trả về text/html thay vì file nhị phân (có thể cần đăng nhập lại hoặc hết phiên cookie). URL host=${try { URL(currentUrl).host } catch (_: Exception) { "?" }}")
+                    }
+                    val target = File(dir, "${System.currentTimeMillis()}_$rawName")
+                    finalConn.inputStream.use { input ->
                         FileOutputStream(target).use { output ->
                             input.copyTo(output)
                         }
                     }
-                    latestCapturedFile = target
-                    lastFileBySlot[slot] = target
-                    onLog("[${slot.shortLabel}] Đã tự tải file ngầm: ${target.name} (${target.length() / 1024} KB)")
+                    if (target.exists() && target.length() > 0) {
+                        latestCapturedFile = target
+                        lastFileBySlot[slot] = target
+                        onLog("[ZIP] [${slot.shortLabel}] Đã tải file ngầm HTTP ${finalConn.responseCode}: ${target.name} (${target.length() / 1024} KB | type=$respContentType)")
+                    } else {
+                        onLog("[WARN] [${slot.shortLabel}] Tải file ngầm trả về 0 byte (HTTP ${finalConn.responseCode} | type=$respContentType).")
+                    }
+                } else {
+                    onLog("[ERR] [${slot.shortLabel}] Tải file ngầm thất bại (HTTP ${finalConn?.responseCode ?: -1} | host=${try { URL(currentUrl).host } catch (_: Exception) { "?" }}).")
                 }
-                conn.disconnect()
+                finalConn?.disconnect()
             } catch (e: Exception) {
                 onLog("[${slot.shortLabel}] Lỗi tải file ngầm: ${e.message}")
             }
@@ -884,10 +1146,10 @@ class AiWebBridge(
                     var sendBtn = findSendButton();
                     if (sendBtn) {
                       sendBtn.click();
-                      AndroidAiBridge.onStatus('Đã bơm lệnh và bấm Gửi. Đang chờ AI trả lời...');
+                      AndroidAiBridge.onStatus('[DOM] Bơm lệnh vào <' + input.tagName + '> & bấm Gửi (baselineReplies=' + baselineCount + ').');
                     } else {
                       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-                      AndroidAiBridge.onStatus('Đã gửi lệnh bằng Enter. Đang chờ AI trả lời...');
+                      AndroidAiBridge.onStatus('[DOM] Bơm lệnh vào <' + input.tagName + '> & gửi bằng Enter (baselineReplies=' + baselineCount + ').');
                     }
 
                     var lastObserved = baselineText;
@@ -939,6 +1201,7 @@ class AiWebBridge(
                       preIdleCount++;
                       if (preIdleCount >= 2) {
                         clearInterval(window.__dntIdleWaitTimer);
+                        AndroidAiBridge.onStatus('[DOM] AI đã rảnh sau ' + Math.round((Date.now() - preWaitStart) / 1000) + 's chờ — bắt đầu bơm lệnh mới.');
                         injectAndWatch();
                       }
                     } else {
