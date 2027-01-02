@@ -20,8 +20,8 @@ android {
         applicationId = "com.dnt.aiorchestrator"
         minSdk = 24
         targetSdk = 34
-        versionCode = 37
-        versionName = "1.0.36"
+        versionCode = 39
+        versionName = "1.0.38"
     }
 
     signingConfigs {
@@ -56,6 +56,10 @@ android {
         abortOnError = false
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -74,4 +78,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

@@ -104,7 +104,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.36)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.38)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -308,7 +308,7 @@ class OrchestratorEngine(
             } else ""
             val roadmapPrompt = buildMasterRoadmapPrompt(
                 mode = mode,
-                initialMaxCycles = initialMaxCycles,
+                maxCycles = initialMaxCycles,
                 masterGoal = masterGoal,
                 projectRules = projectRules,
                 latestCoderData = (latestCoderData + attachedInputContextBlock + webMapContextBlock).trim()

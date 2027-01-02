@@ -54,7 +54,7 @@
             android:paddingEnd="11dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="v1.0.36"
+            android:text="v1.0.38"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
