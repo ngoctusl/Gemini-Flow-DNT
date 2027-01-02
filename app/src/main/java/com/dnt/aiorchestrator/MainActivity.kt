@@ -57,6 +57,7 @@ import com.dnt.aiorchestrator.model.PreferredGeminiModel
 import com.dnt.aiorchestrator.model.PreferredWebMode
 import com.dnt.aiorchestrator.model.RoadmapStage
 import com.dnt.aiorchestrator.model.SlotProfileConfig
+import com.dnt.aiorchestrator.model.SlotRuntimeState
 import com.dnt.aiorchestrator.model.SlotWorkStyle
 import com.dnt.aiorchestrator.model.WorkMode
 import com.dnt.aiorchestrator.service.OrchestratorForegroundService
@@ -104,6 +105,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private var currentPhaseProgress: Int = 0
     private var isPipelineRunning: Boolean = false
     private var resumeStartCycleOffset: Int = 0
+    private val slotRuntimeStates = LinkedHashMap<AiSlot, SlotRuntimeState>()
     private val attachedInputs = ArrayList<ProcessedInputFile>()
 
     private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -144,14 +146,20 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var etStudioMaxCycles: EditText
     private lateinit var btnCyclePlus: Button
     private lateinit var tvCycleEtaEstimate: TextView
+    private lateinit var btnPresetKotlin: Button
+    private lateinit var btnPresetFlutter: Button
+    private lateinit var btnPresetChromeExt: Button
     private lateinit var cbRunFullCycles: CheckBox
+    private lateinit var cbAutoExportDownload: CheckBox
     private lateinit var btnStartAuto: Button
+    private lateinit var btnPauseResumeLive: Button
     private lateinit var btnAddRoundsLive: Button
     private lateinit var btnStopAuto: Button
     private lateinit var tvPhaseBadge: TextView
     private lateinit var progressPipeline: ProgressBar
     private lateinit var tvLiveEtaBar: TextView
     private lateinit var tvLiveStepDetail: TextView
+    private lateinit var containerLiveAiGrid: LinearLayout
     private lateinit var tvRoadmapPreview: TextView
     private lateinit var containerCycleCards: LinearLayout
 
@@ -224,6 +232,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         loadPerSlotConfigIntoUi(AiSlot.SLOT_1)
         updateWorkModeUi()
         renderSlotButtons()
+        renderLiveAiGrid()
         renderSavedProjects()
         renderZipHistory()
         switchArchiveSubTab(0)
@@ -264,7 +273,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         etStudioMaxCycles = findViewById(R.id.etStudioMaxCycles)
         btnCyclePlus = findViewById(R.id.btnCyclePlus)
         tvCycleEtaEstimate = findViewById(R.id.tvCycleEtaEstimate)
+        btnPresetKotlin = findViewById(R.id.btnPresetKotlin)
+        btnPresetFlutter = findViewById(R.id.btnPresetFlutter)
+        btnPresetChromeExt = findViewById(R.id.btnPresetChromeExt)
         cbRunFullCycles = findViewById(R.id.cbRunFullCycles)
+        cbAutoExportDownload = findViewById(R.id.cbAutoExportDownload)
 
         etProjectRules.setText(prefs.lastProjectRules)
         if (prefs.lastProjectRules.isNotBlank()) {
@@ -286,12 +299,14 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
 
         btnStartAuto = findViewById(R.id.btnStartAuto)
+        btnPauseResumeLive = findViewById(R.id.btnPauseResumeLive)
         btnAddRoundsLive = findViewById(R.id.btnAddRoundsLive)
         btnStopAuto = findViewById(R.id.btnStopAuto)
         tvPhaseBadge = findViewById(R.id.tvPhaseBadge)
         progressPipeline = findViewById(R.id.progressPipeline)
         tvLiveEtaBar = findViewById(R.id.tvLiveEtaBar)
         tvLiveStepDetail = findViewById(R.id.tvLiveStepDetail)
+        containerLiveAiGrid = findViewById(R.id.containerLiveAiGrid)
         tvRoadmapPreview = findViewById(R.id.tvRoadmapPreview)
         containerCycleCards = findViewById(R.id.containerCycleCards)
 
@@ -620,6 +635,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         syncRoleSpinnersFromPrefs()
         syncMaxCyclesUi(prefs.maxCycles)
         cbRunFullCycles.isChecked = prefs.runFullCycles
+        cbAutoExportDownload.isChecked = prefs.autoExportZipToDownload
         etStableSeconds.setText(prefs.stableSeconds.toString())
         updateRoleSummaries()
     }
@@ -688,6 +704,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             selectWebSlot(newSlot)
             updateWorkModeUi()
             refreshConfigSlotSpinnerLabels()
+            renderLiveAiGrid()
             toast("Đã thêm ${newSlot.shortLabel} (tổng ${prefs.activeSlotCount} AI • ${prefs.getSpecialistSlots().size} Chuyên gia)!")
         }
 
@@ -706,6 +723,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             selectWebSlot(activeWebSlot)
             updateWorkModeUi()
             refreshConfigSlotSpinnerLabels()
+            renderLiveAiGrid()
             toast("Đã giảm xuống ${prefs.activeSlotCount} AI để giải phóng RAM.")
         }
 
@@ -732,6 +750,27 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         cbRunFullCycles.setOnCheckedChangeListener { _, isChecked ->
             prefs.runFullCycles = isChecked
         }
+        cbAutoExportDownload.setOnCheckedChangeListener { _, isChecked ->
+            prefs.autoExportZipToDownload = isChecked
+        }
+        btnPresetKotlin.setOnClickListener {
+            applyRulePreset(
+                "Kotlin Android",
+                "Giữ nguyên applicationId và keystore ký APK; mỗi vòng sửa bắt buộc tăng versionCode (+1) và versionName; tuyệt đối không xóa tính năng cũ đang chạy tốt; không để hàm TODO() rỗng; giao diện tiếng Việt rõ ràng dễ thao tác 1 tay."
+            )
+        }
+        btnPresetFlutter.setOnClickListener {
+            applyRulePreset(
+                "Flutter",
+                "Giữ nguyên thư mục android/ và keystore; tăng versionName+buildNumber trong pubspec.yaml sau mỗi vòng; không dùng API đã deprecated; không cắt bỏ tính năng cũ; kiểm tra kỹ tràn chữ (ellipsis) trên màn hình điện thoại."
+            )
+        }
+        btnPresetChromeExt.setOnClickListener {
+            applyRulePreset(
+                "Chrome Extension",
+                "Tuân thủ Manifest V3 và CSP an toàn (cấm inline script/eval); tăng version trong manifest.json sau mỗi vòng; giữ nguyên toàn bộ tính năng cũ đang hoạt động; không nuốt lỗi catch im lặng."
+            )
+        }
 
         btnAttachFile.setOnClickListener {
             if (attachedInputs.size >= 4) {
@@ -749,6 +788,12 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
 
         btnStartAuto.setOnClickListener { startAutonomousRun() }
+        btnPauseResumeLive.setOnClickListener {
+            if (!isPipelineRunning) return@setOnClickListener
+            val nowPaused = engine.togglePause()
+            updatePauseButtonUi(nowPaused)
+            toast(if (nowPaused) "Đã tạm dừng — sẽ nghỉ gọn sau bước hiện tại." else "Đã tiếp tục chạy vòng lặp!")
+        }
         btnAddRoundsLive.setOnClickListener { showAddRoundsLiveDialog() }
         btnStopAuto.setOnClickListener { stopAutonomousRun() }
 
@@ -962,6 +1007,89 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
     }
 
+    private fun applyRulePreset(label: String, rulesText: String) {
+        etProjectRules.setText(rulesText)
+        prefs.lastProjectRules = rulesText
+        setAdvancedDrawerExpanded(true)
+        toast("Đã áp mẫu luật thép: $label")
+    }
+
+    private fun updatePauseButtonUi(isPaused: Boolean) {
+        btnPauseResumeLive.text = if (isPaused) "▶" else "⏸"
+        btnPauseResumeLive.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (isPaused) "#10B981" else "#F59E0B")
+        )
+    }
+
+    private fun renderLiveAiGrid() {
+        containerLiveAiGrid.removeAllViews()
+        val slots = prefs.getActiveSlots()
+        for (slot in slots) {
+            val st = slotRuntimeStates[slot] ?: SlotRuntimeState.IDLE
+            val (bgHex, textHex, strokeHex, suffix) = when (st) {
+                SlotRuntimeState.RUNNING -> arrayOf("#FEF3C7", "#B45309", "#F59E0B", " •")
+                SlotRuntimeState.DONE -> arrayOf("#DCFCE7", "#15803D", "#22C55E", " ✓")
+                SlotRuntimeState.ERROR -> arrayOf("#FEE2E2", "#B91C1C", "#EF4444", " !")
+                SlotRuntimeState.QUARANTINED -> arrayOf("#F1F5F9", "#94A3B8", "#CBD5E1", " ⏸")
+                SlotRuntimeState.IDLE -> arrayOf("#F1F5F9", "#475569", "#CBD5E1", "")
+            }
+            val pill = TextView(this).apply {
+                text = "${slot.shortLabel}$suffix"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(textHex))
+                background = makePillDrawable(
+                    fillColor = Color.parseColor(bgHex),
+                    strokeColor = Color.parseColor(strokeHex),
+                    radiusDp = 10
+                )
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.marginEnd = dp(5)
+                layoutParams = lp
+                setOnClickListener {
+                    selectWebSlot(slot)
+                    switchTab(1)
+                    toast("Đang mở ${prefs.getRoleDisplayName(slot)}")
+                }
+            }
+            containerLiveAiGrid.addView(pill)
+        }
+    }
+
+    private fun autoExportCleanZipToDownloads(file: File, cycle: Int) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val cleanName = file.name.replace(Regex("^(?:dl_)?\\d+_"), "")
+                    .ifBlank { "GeminiFlow_Vong_${cycle}.zip" }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (uri != null) {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            file.inputStream().use { it.copyTo(out) }
+                        }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!dlDir.exists()) dlDir.mkdirs()
+                    file.copyTo(File(dlDir, cleanName), overwrite = true)
+                }
+                onLog("[AUTO-EXPORT] Đã tự xuất ZIP sạch vòng $cycle ra Download/: $cleanName")
+            } catch (e: Exception) {
+                onLog("[WARN] Tự xuất ZIP ra Download/ thất bại: ${e.message}")
+            }
+        }
+    }
+
     private fun showAddRoundsLiveDialog() {
         if (!isPipelineRunning) return
         val options = arrayOf("+1 vòng", "+3 vòng", "+5 vòng", "+10 vòng")
@@ -1052,7 +1180,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
         btnStartAuto.isEnabled = false
         btnStopAuto.isEnabled = true
+        btnPauseResumeLive.visibility = View.VISIBLE
+        updatePauseButtonUi(false)
         btnAddRoundsLive.visibility = View.VISIBLE
+        slotRuntimeStates.clear()
+        renderLiveAiGrid()
         tvRoadmapPreview.visibility = View.GONE
         tvRoadmapPreview.text = ""
         containerCycleCards.removeAllViews()
@@ -1092,6 +1224,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 stopEtaTicker()
                 btnStartAuto.isEnabled = true
                 btnStopAuto.isEnabled = false
+                btnPauseResumeLive.visibility = View.GONE
                 btnAddRoundsLive.visibility = View.GONE
                 OrchestratorForegroundService.stop(this@MainActivity)
             }
@@ -1104,6 +1237,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         pipelineJob?.cancel()
         btnStartAuto.isEnabled = true
         btnStopAuto.isEnabled = false
+        btnPauseResumeLive.visibility = View.GONE
         btnAddRoundsLive.visibility = View.GONE
         OrchestratorForegroundService.stop(this)
         updatePhaseBadgeStyle("ĐÃ DỪNG", Color.parseColor("#DC2626"), Color.parseColor("#FEF2F2"))
@@ -1717,6 +1851,19 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 }
                 containerCycleCards.addView(card)
             }
+        }
+    }
+
+    override fun onSlotStateChanged(slot: AiSlot, state: SlotRuntimeState) {
+        runOnUiThread {
+            slotRuntimeStates[slot] = state
+            renderLiveAiGrid()
+        }
+    }
+
+    override fun onZipProduced(zipFile: File, cycle: Int, isClean: Boolean) {
+        if (prefs.autoExportZipToDownload && isClean) {
+            autoExportCleanZipToDownloads(zipFile, cycle)
         }
     }
 

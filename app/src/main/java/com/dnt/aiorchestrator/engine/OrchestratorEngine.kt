@@ -5,6 +5,7 @@ import com.dnt.aiorchestrator.model.CycleStage
 import com.dnt.aiorchestrator.model.LoopCycleCard
 import com.dnt.aiorchestrator.model.ProjectRecord
 import com.dnt.aiorchestrator.model.RoadmapStage
+import com.dnt.aiorchestrator.model.SlotRuntimeState
 import com.dnt.aiorchestrator.model.SpecialistAssignment
 import com.dnt.aiorchestrator.model.WorkMode
 import com.dnt.aiorchestrator.storage.PrefsManager
@@ -14,6 +15,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,10 +41,27 @@ class OrchestratorEngine(
         fun onProjectsUpdated()
         fun onCompleted(finalReport: String, totalCycles: Int)
         fun onError(message: String)
+        fun onSlotStateChanged(slot: AiSlot, state: SlotRuntimeState) {}
+        fun onZipProduced(zipFile: File, cycle: Int, isClean: Boolean) {}
+    }
+
+    companion object {
+        fun isQuotaOrAuthError(reply: String): Boolean {
+            val low = reply.lowercase(Locale.US)
+            if (low.isBlank()) return false
+            val hints = listOf(
+                "quota", "rate limit", "too many requests", "limit reached",
+                "hết lượt", "giới hạn lượt", "đạt giới hạn", "sign in", "đăng nhập lại",
+                "session expired", "phiên đăng nhập đã hết hạn"
+            )
+            return hints.any { low.contains(it) }
+        }
     }
 
     @Volatile
     private var cancelled = false
+
+    private val paused = AtomicBoolean(false)
 
     private val dynamicMaxCycles = AtomicInteger(5)
 
@@ -65,7 +84,29 @@ class OrchestratorEngine(
         return next
     }
 
+    fun isPaused(): Boolean = paused.get()
+
+    fun togglePause(): Boolean {
+        val next = !paused.get()
+        paused.set(next)
+        if (next) {
+            listener.onLog("[ĐIỀU PHỐI] Đã bấm TẠM DỪNG — hệ thống sẽ dừng gọn sau khi xong bước hiện tại.")
+        } else {
+            listener.onLog("[ĐIỀU PHỐI] Đã bấm TIẾP TỤC — vòng lặp chạy nối tiếp ngay!")
+        }
+        return next
+    }
+
+    private suspend fun waitIfPaused(contextLabel: String) {
+        if (!paused.get() || cancelled) return
+        listener.onPhaseChanged("TẠM DỪNG", 0, "Đang tạm dừng trước bước: $contextLabel. Bấm ▶ để chạy tiếp.")
+        while (paused.get() && !cancelled) {
+            delay(500L)
+        }
+    }
+
     fun stop() {
+        paused.set(false)
         cancelled = true
         bridge.cancelAllPending()
     }
@@ -78,6 +119,7 @@ class OrchestratorEngine(
         startCycleOffset: Int = 0
     ) {
         cancelled = false
+        paused.set(false)
         currentStartOffset = startCycleOffset.coerceAtLeast(0)
         val managerSlot = prefs.getManagerSlot()
         val coderSlot = prefs.getCoderSlot()
@@ -104,7 +146,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.39)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.44)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -122,6 +164,11 @@ class OrchestratorEngine(
             val roadmapStages = ArrayList<RoadmapStage>()
             val deferredBacklog = ArrayList<String>()
             val slotAvgLatencyMs = LinkedHashMap<AiSlot, Long>()
+            val consecutiveSlotFailures = LinkedHashMap<AiSlot, Int>()
+            val quarantinedSlots = HashSet<AiSlot>()
+            for (sl in prefs.getActiveSlots()) {
+                listener.onSlotStateChanged(sl, SlotRuntimeState.IDLE)
+            }
 
             // ==================== STEP 0: PREPARE SESSIONS ====================
             if (mode == WorkMode.NEW_PROJECT) {
@@ -601,10 +648,16 @@ class OrchestratorEngine(
                 )
                 listener.onLog("--- Chạy SONG SONG ${activeAssignments.size}/${specialists.size} Chuyên gia ---")
 
+                waitIfPaused("Chạy ${activeAssignments.size} Chuyên gia vòng $displayCycle")
+                if (cancelled) return
+                val healthyAssignments = activeAssignments.filter { it.slot !in quarantinedSlots }
+                    .ifEmpty { activeAssignments }
                 val specialistResults = runSpecialistsWithQuorum(
-                    activeAssignments = activeAssignments,
+                    activeAssignments = healthyAssignments,
                     fileForSpecialists = fileForSpecialists,
-                    slotAvgLatencyMs = slotAvgLatencyMs
+                    slotAvgLatencyMs = slotAvgLatencyMs,
+                    consecutiveSlotFailures = consecutiveSlotFailures,
+                    quarantinedSlots = quarantinedSlots
                 )
                 if (cancelled) return
 
@@ -650,6 +703,9 @@ class OrchestratorEngine(
                 } else {
                     inlineSynthesisPrompt
                 }
+                waitIfPaused("${managerSlot.shortLabel} tổng hợp vòng $displayCycle")
+                if (cancelled) return
+                listener.onSlotStateChanged(managerSlot, SlotRuntimeState.RUNNING)
                 val rawCoderInstruction = bridge.sendPromptWithRetry(
                     managerSlot,
                     synthesisPrompt,
@@ -657,6 +713,10 @@ class OrchestratorEngine(
                     prefs.maxRetries,
                     attachFile = if (useJsonForManager) packedSpecialistsJson else null,
                     fallbackPromptIfAttachFails = if (useJsonForManager) inlineSynthesisPrompt else null
+                )
+                listener.onSlotStateChanged(
+                    managerSlot,
+                    if (rawCoderInstruction.length >= 45) SlotRuntimeState.DONE else SlotRuntimeState.ERROR
                 )
                 if (cancelled) return
                 for (line in rawCoderInstruction.lines()) {
@@ -706,6 +766,9 @@ class OrchestratorEngine(
                 } else {
                     coderInstruction
                 }
+                waitIfPaused("${coderSlot.shortLabel} viết code vòng $displayCycle")
+                if (cancelled) return
+                listener.onSlotStateChanged(coderSlot, SlotRuntimeState.RUNNING)
                 latestCoderData = bridge.sendPromptWithRetry(
                     coderSlot,
                     finalCoderPrompt,
@@ -715,6 +778,10 @@ class OrchestratorEngine(
                     timeoutMs = 600_000L,
                     allowPromptResend = false,
                     fallbackPromptIfAttachFails = if (longCoderJson != null) coderInstruction.take(14000) else null
+                )
+                listener.onSlotStateChanged(
+                    coderSlot,
+                    if (latestCoderData.length >= 45) SlotRuntimeState.DONE else SlotRuntimeState.ERROR
                 )
                 if (cancelled) return
 
@@ -759,6 +826,11 @@ class OrchestratorEngine(
                             latestCodeFile = fixedZip
                             listener.onLog("[SAU VÁ NÓNG] ${latestDiffReport?.humanBadge}")
                         }
+                    }
+                    val finalZipFile = latestCodeFile
+                    if (finalZipFile != null && finalZipFile.exists()) {
+                        val isClean = (latestDiffReport?.syntaxErrors?.isEmpty() != false)
+                        listener.onZipProduced(finalZipFile, displayCycle, isClean)
                     }
                 } else {
                     listener.onLog("[WARN] Vòng $cycle: Không thu được file .zip mới từ ${coderSlot.shortLabel} (file hiện tại: ${latestCodeFile?.name ?: "chưa có"} | độ dài phản hồi Coder=${latestCoderData.length} ký tự).")
@@ -1210,7 +1282,9 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
     private suspend fun runSpecialistsWithQuorum(
         activeAssignments: List<SpecialistAssignment>,
         fileForSpecialists: File?,
-        slotAvgLatencyMs: MutableMap<AiSlot, Long>
+        slotAvgLatencyMs: MutableMap<AiSlot, Long>,
+        consecutiveSlotFailures: MutableMap<AiSlot, Int>,
+        quarantinedSlots: MutableSet<AiSlot>
     ): List<Pair<SpecialistAssignment, String>> = coroutineScope {
         if (activeAssignments.isEmpty()) return@coroutineScope emptyList()
         val doneCount = AtomicInteger(0)
@@ -1250,6 +1324,7 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
                             else -> " (tải nhẹ)"
                         }
                 )
+                listener.onSlotStateChanged(assign.slot, SlotRuntimeState.RUNNING)
                 val styledPrompt = appendSlotStyleDirective(assign.slot, assign.prompt + inlineFileBlock)
                 val reply = bridge.sendPromptWithRetry(
                     assign.slot,
@@ -1262,6 +1337,21 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
                 val prev = slotAvgLatencyMs[assign.slot]
                 slotAvgLatencyMs[assign.slot] = if (prev == null) elapsed else (prev + elapsed) / 2
                 doneCount.incrementAndGet()
+                val isBadReply = reply.trim().length < 45 || isQuotaOrAuthError(reply)
+                if (isBadReply) {
+                    val failStreak = (consecutiveSlotFailures[assign.slot] ?: 0) + 1
+                    consecutiveSlotFailures[assign.slot] = failStreak
+                    if (isQuotaOrAuthError(reply) || failStreak >= 2) {
+                        quarantinedSlots.add(assign.slot)
+                        listener.onSlotStateChanged(assign.slot, SlotRuntimeState.QUARANTINED)
+                        listener.onLog("[QUOTA GUARD] Tạm cách ly ${assign.slot.shortLabel} (lỗi liên tiếp $failStreak lần hoặc hết lượt) để các vòng sau không chờ vô ích.")
+                    } else {
+                        listener.onSlotStateChanged(assign.slot, SlotRuntimeState.ERROR)
+                    }
+                } else {
+                    consecutiveSlotFailures[assign.slot] = 0
+                    listener.onSlotStateChanged(assign.slot, SlotRuntimeState.DONE)
+                }
                 listener.onLog("  <- ${assign.slot.shortLabel} xong trong ${elapsed / 1000}s (${reply.length} ký tự)")
                 Pair(assign, reply)
             }

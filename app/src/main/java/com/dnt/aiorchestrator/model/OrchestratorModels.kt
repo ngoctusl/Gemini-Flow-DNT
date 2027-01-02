@@ -128,3 +128,11 @@ data class ProjectRecord(
     val architectureBlueprint: String = "",
     val roadmapLines: List<String> = emptyList()
 )
+
+enum class SlotRuntimeState {
+    IDLE,
+    RUNNING,
+    DONE,
+    ERROR,
+    QUARANTINED
+}

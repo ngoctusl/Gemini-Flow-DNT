@@ -144,6 +144,10 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean("run_full_cycles", true)
         set(value) = prefs.edit().putBoolean("run_full_cycles", value).apply()
 
+    var autoExportZipToDownload: Boolean
+        get() = prefs.getBoolean("auto_export_zip_download", true)
+        set(value) = prefs.edit().putBoolean("auto_export_zip_download", value).apply()
+
     var stableSeconds: Int
         get() = prefs.getInt("stable_seconds", 5).coerceIn(3, 20)
         set(value) = prefs.edit().putInt("stable_seconds", value.coerceIn(3, 20)).apply()

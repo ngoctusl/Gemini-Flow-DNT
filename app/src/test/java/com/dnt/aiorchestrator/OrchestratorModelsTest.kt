@@ -1,10 +1,14 @@
 package com.dnt.aiorchestrator
 
+import com.dnt.aiorchestrator.engine.OrchestratorEngine
 import com.dnt.aiorchestrator.model.AiSlot
 import com.dnt.aiorchestrator.model.RoadmapStage
+import com.dnt.aiorchestrator.model.SlotRuntimeState
 import com.dnt.aiorchestrator.storage.LogEntry
 import com.dnt.aiorchestrator.storage.LogSeverity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OrchestratorModelsTest {
@@ -34,5 +38,13 @@ class OrchestratorModelsTest {
     fun logEntry_formatsTimestampAndMessage() {
         val entry = LogEntry("22:15:00.123", LogSeverity.PHASE, "=== VÒNG 1 ===")
         assertEquals("[22:15:00.123] === VÒNG 1 ===", entry.formatted())
+    }
+
+    @Test
+    fun slotRuntimeState_andQuotaGuard_workCorrectly() {
+        assertEquals(5, SlotRuntimeState.entries.size)
+        assertTrue(OrchestratorEngine.isQuotaOrAuthError("Bạn đã đạt giới hạn lượt hôm nay"))
+        assertTrue(OrchestratorEngine.isQuotaOrAuthError("HTTP 429 Too Many Requests - rate limit"))
+        assertFalse(OrchestratorEngine.isQuotaOrAuthError("Đã hoàn thiện chức năng và xuất file ZIP sạch."))
     }
 }

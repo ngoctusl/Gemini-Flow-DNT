@@ -54,7 +54,7 @@
             android:paddingEnd="11dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="v1.0.39"
+            android:text="v1.0.44"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -508,10 +508,76 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Lưu ý cố định (không bắt buộc)"
+                            android:text="Lưu ý cố định / Mẫu luật thép 1 chạm"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"
                             android:textStyle="bold" />
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="5dp"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal">
+
+                                <Button
+                                    android:id="@+id/btnPresetKotlin"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="30dp"
+                                    android:backgroundTint="#EEF2FF"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="0dp"
+                                    android:minHeight="0dp"
+                                    android:paddingStart="9dp"
+                                    android:paddingEnd="9dp"
+                                    android:text="📱 Kotlin Android"
+                                    android:textAllCaps="false"
+                                    android:textColor="#3730A3"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+
+                                <Button
+                                    android:id="@+id/btnPresetFlutter"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="30dp"
+                                    android:layout_marginStart="5dp"
+                                    android:backgroundTint="#E0F2FE"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="0dp"
+                                    android:minHeight="0dp"
+                                    android:paddingStart="9dp"
+                                    android:paddingEnd="9dp"
+                                    android:text="🦋 Flutter"
+                                    android:textAllCaps="false"
+                                    android:textColor="#0369A1"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+
+                                <Button
+                                    android:id="@+id/btnPresetChromeExt"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="30dp"
+                                    android:layout_marginStart="5dp"
+                                    android:backgroundTint="#ECFDF5"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="0dp"
+                                    android:minHeight="0dp"
+                                    android:paddingStart="9dp"
+                                    android:paddingEnd="9dp"
+                                    android:text="🧩 Chrome Ext"
+                                    android:textAllCaps="false"
+                                    android:textColor="#047857"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </HorizontalScrollView>
 
                         <EditText
                             android:id="@+id/etProjectRules"
@@ -533,6 +599,16 @@
                             android:layout_marginTop="4dp"
                             android:checked="true"
                             android:text="Chạy đủ số vòng (Hết lỗi → Tự nâng cấp → Soi tiếp)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="11sp" />
+
+                        <CheckBox
+                            android:id="@+id/cbAutoExportDownload"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:checked="true"
+                            android:text="Tự xuất file ZIP sạch ra Download/ (kích hoạt GitHub Push tự build)"
                             android:textColor="@color/text_primary"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -558,17 +634,34 @@
                             android:textStyle="bold" />
 
                         <Button
+                            android:id="@+id/btnPauseResumeLive"
+                            android:layout_width="44dp"
+                            android:layout_height="46dp"
+                            android:layout_marginStart="6dp"
+                            android:backgroundTint="#F59E0B"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:padding="0dp"
+                            android:text="⏸"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="15sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                        <Button
                             android:id="@+id/btnAddRoundsLive"
                             android:layout_width="wrap_content"
                             android:layout_height="46dp"
-                            android:layout_marginStart="6dp"
+                            android:layout_marginStart="5dp"
                             android:backgroundTint="#0EA5E9"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
-                            android:text="+ Vòng"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:text="+Vòng"
                             android:textAllCaps="false"
                             android:textColor="@color/white"
                             android:textSize="12sp"
@@ -661,6 +754,21 @@
                         android:text="Sẵn sàng. Nhập yêu cầu ở trên rồi bấm Chạy Vòng lặp Đa-AI."
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
+
+                    <HorizontalScrollView
+                        android:id="@+id/scrollLiveAiGrid"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/containerLiveAiGrid"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical" />
+                    </HorizontalScrollView>
 
                     <TextView
                         android:id="@+id/tvRoadmapPreview"
