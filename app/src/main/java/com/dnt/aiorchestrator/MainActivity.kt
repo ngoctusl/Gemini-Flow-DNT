@@ -1072,6 +1072,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             val isWebMap = f.name.startsWith("target_web_map", ignoreCase = true)
             val isHar = f.name.startsWith("har_api_catalog_", ignoreCase = true)
             val isInput = f.name.startsWith("input_", ignoreCase = true)
+            val isHandoffJson = f.name.endsWith(".json", ignoreCase = true)
 
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1103,6 +1104,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
             val badgeText = when {
                 isHar -> "HAR"
+                isHandoffJson -> "JSON"
                 isWebMap -> "WEB"
                 isAudit -> "API"
                 isZip -> "ZIP"
@@ -1111,6 +1113,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             }
             val badgeBg = when {
                 isHar -> Color.parseColor("#F3E8FF")
+                isHandoffJson -> Color.parseColor("#CFFAFE")
                 isWebMap -> Color.parseColor("#CCFBF1")
                 isAudit -> Color.parseColor("#FEF3C7")
                 isZip -> Color.parseColor("#EEF2FF")
@@ -1119,6 +1122,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             }
             val badgeFg = when {
                 isHar -> Color.parseColor("#6D28D9")
+                isHandoffJson -> Color.parseColor("#0E7490")
                 isWebMap -> Color.parseColor("#0F766E")
                 isAudit -> Color.parseColor("#B45309")
                 isZip -> Color.parseColor("#4F46E5")

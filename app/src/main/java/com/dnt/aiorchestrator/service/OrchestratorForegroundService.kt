@@ -157,17 +157,20 @@ class OrchestratorForegroundService : Service() {
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, openIntent, piFlags)
 
-        val title = if (progress in 0..100) {
-            "Gemini Flow - DNT • $progress%"
-        } else {
-            "Gemini Flow - DNT"
+        val parts = status.split(": ", limit = 2)
+        val phaseHead = if (parts.size == 2) parts[0].trim() else ""
+        val bodyText = if (parts.size == 2) parts[1].trim() else status
+        val title = when {
+            phaseHead.isNotBlank() && progress in 0..100 -> "$phaseHead • $progress%"
+            progress in 0..100 -> "Gemini Flow • $progress%"
+            else -> "Gemini Flow - DNT"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS_ID)
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentTitle(title)
-            .setContentText(status)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(status))
+            .setContentText(bodyText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)

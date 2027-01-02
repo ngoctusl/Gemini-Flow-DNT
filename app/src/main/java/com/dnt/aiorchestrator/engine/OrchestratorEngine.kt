@@ -83,7 +83,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.25)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.27)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -526,19 +526,44 @@ class OrchestratorEngine(
                 )
                 listener.onLog("--- ${managerSlot.shortLabel} tổng hợp ${specialistResults.size} báo cáo -> giao ${coderSlot.shortLabel} ---")
 
-                val synthesisPrompt = buildManagerSynthesisPrompt(
+                val packedSpecialistsJson = HandoffJsonPacker.packSpecialistsReport(
+                    outDir = bridge.getSessionFilesDir(),
                     cycle = cycle,
+                    maxCycles = maxCycles,
                     cycleGoal = effectiveGoal,
                     acceptanceCriteria = currentStage.acceptanceCriteria,
                     architectureBlueprint = architectureBlueprint,
                     projectFileTree = latestDiffReport?.fileTreeSummary.orEmpty(),
-                    specialistResults = specialistResults
+                    specialistResults = specialistResults.map { (a, txt) -> Pair(a.slot.shortLabel, Pair(a.domainRole, txt)) }
                 )
+                listener.onProjectsUpdated()
+                val totalSpecChars = specialistResults.sumOf { it.second.length }
+                val useJsonForManager = specialistResults.size >= 2 || totalSpecChars >= 2200
+                val synthesisPrompt = if (useJsonForManager) {
+                    listener.onLog("[HYBRID JSON] Đã đóng gói ${specialistResults.size} báo cáo Chuyên gia (${totalSpecChars} ký tự) -> đính kèm '${packedSpecialistsJson.name}' cho ${managerSlot.shortLabel}.")
+                    buildManagerFileSynthesisPrompt(
+                        cycle = cycle,
+                        cycleGoal = effectiveGoal,
+                        acceptanceCriteria = currentStage.acceptanceCriteria,
+                        jsonFileName = packedSpecialistsJson.name,
+                        specialistCount = specialistResults.size
+                    )
+                } else {
+                    buildManagerSynthesisPrompt(
+                        cycle = cycle,
+                        cycleGoal = effectiveGoal,
+                        acceptanceCriteria = currentStage.acceptanceCriteria,
+                        architectureBlueprint = architectureBlueprint,
+                        projectFileTree = latestDiffReport?.fileTreeSummary.orEmpty(),
+                        specialistResults = specialistResults
+                    )
+                }
                 val rawCoderInstruction = bridge.sendPromptWithRetry(
                     managerSlot,
                     synthesisPrompt,
                     prefs.stableSeconds,
-                    prefs.maxRetries
+                    prefs.maxRetries,
+                    attachFile = if (useJsonForManager) packedSpecialistsJson else null
                 )
                 if (cancelled) return
                 for (line in rawCoderInstruction.lines()) {
@@ -551,10 +576,11 @@ class OrchestratorEngine(
                         }
                     }
                 }
-                val bpHeader = if (architectureBlueprint.isNotBlank()) "[KIẾN TRÚC GỐC ĐÃ CHỐT]\n${architectureBlueprint.take(650)}\n\n" else ""
+                val roundTag = "[VÒNG $cycle/$maxCycles — ${currentStage.phaseLabelVi().uppercase(Locale.ROOT)}]\n"
+                val bpHeader = if (cycle == 1 && architectureBlueprint.isNotBlank()) "[KIẾN TRÚC GỐC ĐÃ CHỐT]\n${architectureBlueprint.take(650)}\n\n" else ""
                 val inputHeader = if (attachedInputContextBlock.isNotBlank() && cycle <= 2) "$attachedInputContextBlock\n" else ""
                 val webHeader = if (targetWebMap != null && cycle <= 2) "[BẢN ĐỒ WEB & API MỤC TIÊU — CẤM ĐOÁN MÒ ENDPOINT]\n${targetWebMap.compactSummary}\n\n" else ""
-                val rulesBlock = bpHeader + inputHeader + webHeader + if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else "" 
+                val rulesBlock = roundTag + bpHeader + inputHeader + webHeader + if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else "" 
                 val coderInstruction = appendSlotStyleDirective(coderSlot, rulesBlock + rawCoderInstruction)
 
                 // CODER EXECUTES
@@ -567,13 +593,33 @@ class OrchestratorEngine(
                 )
                 listener.onLog("--- ${coderSlot.shortLabel} đang viết code vòng $cycle ---")
 
-                val coderAttach = if (cycle == 1) (imageInputFile ?: primaryInputFile ?: targetWebMap?.mapFile) else null
+                val baseCoderAttach = if (cycle == 1) (imageInputFile ?: primaryInputFile ?: targetWebMap?.mapFile) else null
+                val longCoderJson = if (baseCoderAttach == null) {
+                    HandoffJsonPacker.packCoderTaskIfLong(
+                        outDir = bridge.getSessionFilesDir(),
+                        cycle = cycle,
+                        maxCycles = maxCycles,
+                        phaseLabel = currentStage.phaseLabelVi(),
+                        cycleGoal = effectiveGoal,
+                        fullInstruction = coderInstruction
+                    )
+                } else null
+                val finalCoderAttach = longCoderJson ?: baseCoderAttach
+                val finalCoderPrompt = if (longCoderJson != null) {
+                    listener.onProjectsUpdated()
+                    listener.onLog("[HYBRID JSON] Lệnh giao Coder dài (${coderInstruction.length} ký tự) -> đóng gói '${longCoderJson.name}' đính kèm để không cắt chữ.")
+                    "[VÒNG $cycle/$maxCycles — ${currentStage.phaseLabelVi().uppercase(Locale.ROOT)}]\n" +
+                        "Hãy đọc toàn bộ lệnh lập trình chi tiết trong file đính kèm '${longCoderJson.name}' và thực thi đầy đủ 100%, tuyệt đối giữ nguyên các tính năng cũ đang chạy tốt, không để hàm TODO rỗng, cuối cùng xuất file .zip hoàn chỉnh có thể tải về."
+                } else {
+                    coderInstruction
+                }
                 latestCoderData = bridge.sendPromptWithRetry(
                     coderSlot,
-                    coderInstruction,
-                    prefs.stableSeconds,
+                    finalCoderPrompt,
+                    maxOf(prefs.stableSeconds, 8),
                     prefs.maxRetries,
-                    attachFile = coderAttach,
+                    attachFile = finalCoderAttach,
+                    timeoutMs = 600_000L,
                     allowPromptResend = false
                 )
                 if (cancelled) return
@@ -663,6 +709,8 @@ class OrchestratorEngine(
             )
             listener.onLog("=== HOÀN TẤT QUY TRÌNH ($completedCycles VÒNG) ===")
             listener.onCompleted(lastReport, completedCycles)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             if (!cancelled) {
                 val msg = e.message ?: "Lỗi không xác định trong quá trình điều phối."
@@ -987,6 +1035,27 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         return sb.toString()
     }
 
+    private fun buildManagerFileSynthesisPrompt(
+        cycle: Int,
+        cycleGoal: String,
+        acceptanceCriteria: String,
+        jsonFileName: String,
+        specialistCount: Int
+    ): String {
+        return buildString {
+            append("Mình đã đính kèm file '$jsonFileName' chứa đầy đủ báo cáo Vòng $cycle ($cycleGoal) từ $specialistCount AI Chuyên gia (kèm kiến trúc gốc & cây thư mục dự án).\n")
+            if (acceptanceCriteria.isNotBlank()) {
+                append("Tiêu chí nghiệm thu bắt buộc của vòng này: $acceptanceCriteria\n")
+            }
+            append("\nNHIỆM VỤ PHỄU TỔNG HỢP (RẤT QUAN TRỌNG):\n")
+            append("1. Đọc toàn bộ file '$jsonFileName', tự lọc trùng ý kiến và tự phân xử xung đột giữa các Chuyên gia.\n")
+            append("2. CHỈ CHỌN ĐÚNG 1-2 hạng mục quan trọng nhất, ăn khớp nhau để giao cho AI Lập trình làm gọn trong Vòng $cycle (các ý còn lại ghi 1 dòng 'Hoãn sang vòng sau: ...').\n")
+            append("3. Viết lệnh giao việc CỰC KỲ NGẮN GỌN (~180-250 chữ), nêu rõ tên file thật cần sửa/tạo, yêu cầu giữ nguyên 100% tính năng cũ, không để hàm TODO rỗng.\n")
+            append("4. QUY TẮC HỘP ĐEN WEB API: Bắt buộc nhắc Coder không nuốt lỗi trong catch trả danh sách rỗng; luôn hiện rõ tên API + mã lỗi HTTP/thông điệp lỗi nếu có tương tác mạng.\n")
+            append("5. Cuối lệnh BẮT BUỘC yêu cầu Coder đóng gói và cung cấp link tải file .zip hoàn chỉnh của toàn bộ dự án.\n")
+        }
+    }
+
     private fun buildManagerSynthesisPrompt(
         cycle: Int,
         cycleGoal: String,
@@ -1227,25 +1296,29 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         coderReply: String
     ): String {
         val sb = StringBuilder()
-        if (parsedHumanReport.isNotBlank()) {
-            sb.append(parsedHumanReport.trim())
+        sb.append("🎯 ").append(cycleGoal.take(90))
+        if (fileName.isNotBlank()) {
+            sb.append("\n📦 File: ").append(fileName)
         } else {
-            sb.append("Mục tiêu: ").append(cycleGoal)
+            sb.append("\n⚠️ Chưa có file ZIP mới ở vòng này")
         }
         if (diffBadge.isNotBlank()) {
-            sb.append("\n• ").append(diffBadge)
+            sb.append("\n🔍 ").append(diffBadge.take(120))
         }
-        sb.append("\n• Đã huy động: ").append(specialistsUsed.joinToString(", "))
-        if (fileName.isNotBlank()) {
-            sb.append(" | File: ").append(fileName)
+        val cleanReply = coderReply
+            .replace(Regex("[#*`]+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleanReply.length >= 20) {
+            sb.append("\n💻 KQ Coder: ").append(cleanReply.take(180))
+            if (cleanReply.length > 180) sb.append("...")
+        } else if (parsedHumanReport.isNotBlank() && !parsedHumanReport.contains("đang phân tích song song", ignoreCase = true)) {
+            sb.append("\n📝 ").append(parsedHumanReport.take(160))
         }
-        val firstMeaningful = coderReply.lines()
-            .map { it.trim() }
-            .firstOrNull { it.length > 25 && !it.startsWith("```") && !it.startsWith("{") && !it.endsWith("}") }
-        if (!firstMeaningful.isNullOrBlank()) {
-            sb.append("\n• Kết quả Coder: ").append(firstMeaningful.take(180))
+        if (specialistsUsed.isNotEmpty()) {
+            sb.append("\n👥 Đã phối hợp: ").append(specialistsUsed.joinToString(", "))
         }
-        return sb.toString()
+        return sb.toString().trim()
     }
 
     private fun parseManagerDispatch(
