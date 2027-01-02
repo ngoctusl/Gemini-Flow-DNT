@@ -116,8 +116,52 @@ class FlightRecorder(context: Context) {
                     it.rawLine.contains("đính kèm", ignoreCase = true) ||
                     it.rawLine.contains("DIFF", ignoreCase = true)
             }
-            LogFilter.ERRORS -> entries.filter {
-                it.severity == LogSeverity.ERROR || it.severity == LogSeverity.WARN
+            LogFilter.ERRORS -> getErrorEntriesWithContext(contextBefore = 1)
+        }
+    }
+
+    @Synchronized
+    fun getErrorEntriesWithContext(contextBefore: Int = 2): List<LogEntry> {
+        val pickedIndices = LinkedHashSet<Int>()
+        for (i in entries.indices) {
+            val sev = entries[i].severity
+            if (sev == LogSeverity.ERROR || sev == LogSeverity.WARN) {
+                val start = (i - contextBefore).coerceAtLeast(0)
+                for (j in start..i) {
+                    pickedIndices.add(j)
+                }
+            }
+        }
+        val out = ArrayList<LogEntry>(pickedIndices.size + 8)
+        var prevIdx = -1
+        for (idx in pickedIndices.sorted()) {
+            if (prevIdx >= 0 && idx > prevIdx + 1) {
+                out.add(LogEntry("------------", LogSeverity.TRACE, "------------------------------"))
+            }
+            out.add(entries[idx])
+            prevIdx = idx
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getErrorReportText(): String {
+        val errWithCtx = getErrorEntriesWithContext(contextBefore = 2)
+        val tail = entries.takeLast(15)
+        return buildString {
+            if (errWithCtx.isEmpty()) {
+                append("(Không có dòng [ERR]/[WARN] nào được ghi nhận.)\n")
+            } else {
+                append("--- CÁC LỖI & CẢNH BÁO KÈM NGỮ CẢNH TRƯỚC ĐÓ ---\n")
+                for (e in errWithCtx) {
+                    append(e.formatted()).append("\n")
+                }
+            }
+            if (tail.isNotEmpty()) {
+                append("\n--- 15 DÒNG HÀNH TRÌNH GẦN NHẤT ---\n")
+                for (e in tail) {
+                    append(e.formatted()).append("\n")
+                }
             }
         }
     }

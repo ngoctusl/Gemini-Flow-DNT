@@ -83,7 +83,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.28)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.33)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -118,12 +118,22 @@ class OrchestratorEngine(
                 }
                 if (cancelled) return
             } else {
+                val userAttachedZip = attachedInputs.firstOrNull { it.kind == "ZIP" }?.storedFile
                 listener.onPhaseChanged(
                     "GIỮ MẠCH DỰ ÁN CŨ",
                     8,
-                    "Giữ nguyên link chat cũ trên các AI đang mở (chỉ mở mới ô trống) & hỏi ${coderSlot.shortLabel} tóm tắt..."
+                    "Giữ nguyên link chat cũ, tự lấy file ZIP gốc (3 tầng) & hỏi ${coderSlot.shortLabel} tóm tắt..."
                 )
-                listener.onLog("=== DỰ ÁN CÓ SẴN: GIỮ LINK CHAT CŨ CÁC AI ĐANG MỞ & HỎI ${coderSlot.shortLabel} TÓM TẮT ===")
+                listener.onLog("=== DỰ ÁN CÓ SẴN: GIỮ LINK CHAT CŨ & THU MÃ NGUỒN GỐC 3 TẦNG ===")
+
+                // Tier 1: User already attached a ZIP on Studio screen
+                if (userAttachedZip != null && userAttachedZip.exists()) {
+                    latestCodeFile = userAttachedZip
+                    latestDiffReport = ZipDiffAnalyzer.analyze(null, userAttachedZip, userAttachedZip.parentFile ?: File("."), 0)
+                    listener.onLog("[ZIP] Tầng 1: Dùng ngay file ZIP người dùng đính kèm (${userAttachedZip.name}) làm gốc — không cần bắt Coder xuất lại ZIP.")
+                    listener.onLog("[CÂY THƯ MỤC GỐC] ${latestDiffReport?.humanBadge}")
+                }
+
                 coroutineScope {
                     val otherSlots = prefs.getActiveSlots().filter { it != coderSlot }
                     val prepJobs = otherSlots.map { slot ->
@@ -140,19 +150,53 @@ class OrchestratorEngine(
                     val summaryJob = async {
                         val coderCfg = prefs.getSlotConfig(coderSlot)
                         bridge.applyPreferredModelAndMode(coderSlot, coderCfg.geminiModel, coderCfg.webMode)
-                        bridge.sendPromptWithRetry(coderSlot, buildAutoSummaryPrompt(), prefs.stableSeconds, prefs.maxRetries)
+
+                        // Tier 2: 0-token pre-scan of existing Coder chat before sending summary prompt
+                        if (latestCodeFile == null) {
+                            listener.onLog("[ZIP] Tầng 2 (0-token): Quét trước file .zip sẵn có trên đoạn chat cũ của ${coderSlot.shortLabel}...")
+                            val preCaptured = bridge.tryCaptureLatestFileFromReply(
+                                slot = coderSlot,
+                                maxWaitSeconds = 8,
+                                allowDownloadFallback = false,
+                                onlyLatestResponse = false
+                            )
+                            if (preCaptured != null && preCaptured.exists() && preCaptured.name.endsWith(".zip", ignoreCase = true)) {
+                                latestCodeFile = preCaptured
+                                listener.onLog("[ZIP] Tầng 2 thành công: Thu sẵn ${preCaptured.name} (${preCaptured.length() / 1024} KB) từ đoạn chat cũ!")
+                            }
+                        }
+
+                        // Tier 3: Ask Coder to export latest ZIP only if Tiers 1 & 2 did not yield a ZIP
+                        val needZipFromCoder = (latestCodeFile == null)
+                        if (needZipFromCoder) {
+                            listener.onLog("[ZIP] Tầng 3: Chưa có file .zip gốc — yêu cầu ${coderSlot.shortLabel} tóm tắt KÈM xuất file .zip bản mới nhất.")
+                        }
+                        bridge.sendPromptWithRetry(
+                            slot = coderSlot,
+                            prompt = buildAutoSummaryPrompt(requestZipExport = needZipFromCoder),
+                            stableSeconds = prefs.stableSeconds,
+                            maxRetries = prefs.maxRetries,
+                            timeoutMs = if (needZipFromCoder) 420_000L else 240_000L,
+                            allowPromptResend = false
+                        )
                     }
                     prepJobs.awaitAll()
                     latestCoderData = summaryJob.await()
                 }
                 if (cancelled) return
-                latestCodeFile = bridge.tryCaptureLatestFileFromReply(coderSlot)
-                if (latestCodeFile != null) {
-                    listener.onLog("Đã tự thu file dự án từ ${coderSlot.shortLabel}: ${latestCodeFile.name}")
-                    if (latestCodeFile.name.endsWith(".zip", ignoreCase = true)) {
-                        latestDiffReport = ZipDiffAnalyzer.analyze(null, latestCodeFile, latestCodeFile.parentFile ?: File("."), 0)
-                        listener.onLog("[CÂY THƯ MỤC GỐC] ${latestDiffReport?.humanBadge}")
+
+                if (latestCodeFile == null) {
+                    val afterSummaryFile = bridge.tryCaptureLatestFileFromReply(coderSlot, maxWaitSeconds = 16, allowDownloadFallback = true, onlyLatestResponse = true)
+                    if (afterSummaryFile != null && afterSummaryFile.exists()) {
+                        latestCodeFile = afterSummaryFile
+                        listener.onLog("[ZIP] Tầng 3 thành công: Đã thu file dự án mới nhất từ ${coderSlot.shortLabel}: ${afterSummaryFile.name}")
+                    } else {
+                        listener.onLog("[WARN] Chưa thu được file .zip gốc từ ${coderSlot.shortLabel} — sẽ tiếp tục bằng bản tóm tắt hiện trạng & cấu trúc chữ.")
                     }
+                }
+                if (latestCodeFile != null && latestDiffReport == null && latestCodeFile.name.endsWith(".zip", ignoreCase = true)) {
+                    latestDiffReport = ZipDiffAnalyzer.analyze(null, latestCodeFile, latestCodeFile.parentFile ?: File("."), 0)
+                    listener.onLog("[CÂY THƯ MỤC GỐC] ${latestDiffReport?.humanBadge}")
                 }
                 listener.onLog("Đã nhận bản tóm tắt hiện trạng từ ${coderSlot.shortLabel} (${latestCoderData.length} ký tự).")
                 report.append("## 0. Hiện trạng dự án đang làm dở (từ ${coderSlot.shortLabel})\n\n")
@@ -540,6 +584,14 @@ class OrchestratorEngine(
                 listener.onProjectsUpdated()
                 val totalSpecChars = specialistResults.sumOf { it.second.length }
                 val useJsonForManager = specialistResults.size >= 2 || totalSpecChars >= 2200
+                val inlineSynthesisPrompt = buildManagerSynthesisPrompt(
+                    cycle = cycle,
+                    cycleGoal = effectiveGoal,
+                    acceptanceCriteria = currentStage.acceptanceCriteria,
+                    architectureBlueprint = architectureBlueprint,
+                    projectFileTree = latestDiffReport?.fileTreeSummary.orEmpty(),
+                    specialistResults = specialistResults
+                )
                 val synthesisPrompt = if (useJsonForManager) {
                     listener.onLog("[HYBRID JSON] Đã đóng gói ${specialistResults.size} báo cáo Chuyên gia (${totalSpecChars} ký tự) -> đính kèm '${packedSpecialistsJson.name}' cho ${managerSlot.shortLabel}.")
                     buildManagerFileSynthesisPrompt(
@@ -550,21 +602,15 @@ class OrchestratorEngine(
                         specialistCount = specialistResults.size
                     )
                 } else {
-                    buildManagerSynthesisPrompt(
-                        cycle = cycle,
-                        cycleGoal = effectiveGoal,
-                        acceptanceCriteria = currentStage.acceptanceCriteria,
-                        architectureBlueprint = architectureBlueprint,
-                        projectFileTree = latestDiffReport?.fileTreeSummary.orEmpty(),
-                        specialistResults = specialistResults
-                    )
+                    inlineSynthesisPrompt
                 }
                 val rawCoderInstruction = bridge.sendPromptWithRetry(
                     managerSlot,
                     synthesisPrompt,
                     prefs.stableSeconds,
                     prefs.maxRetries,
-                    attachFile = if (useJsonForManager) packedSpecialistsJson else null
+                    attachFile = if (useJsonForManager) packedSpecialistsJson else null,
+                    fallbackPromptIfAttachFails = if (useJsonForManager) inlineSynthesisPrompt else null
                 )
                 if (cancelled) return
                 for (line in rawCoderInstruction.lines()) {
@@ -621,12 +667,24 @@ class OrchestratorEngine(
                     prefs.maxRetries,
                     attachFile = finalCoderAttach,
                     timeoutMs = 600_000L,
-                    allowPromptResend = false
+                    allowPromptResend = false,
+                    fallbackPromptIfAttachFails = if (longCoderJson != null) coderInstruction.take(14000) else null
                 )
                 if (cancelled) return
 
                 // Auto-download any new file/ZIP produced by Coder & run 0-token local ZIP Diff!
-                val newlyCaptured = bridge.tryCaptureLatestFileFromReply(coderSlot)
+                val rawCaptured = bridge.tryCaptureLatestFileFromReply(coderSlot, onlyLatestResponse = true)
+                val isDuplicateOldZip = rawCaptured != null && latestCodeFile != null &&
+                    rawCaptured != latestCodeFile &&
+                    rawCaptured.length() == latestCodeFile.length() &&
+                    rawCaptured.name.replace(Regex("^(?:dl_)?\d+_"), "") == latestCodeFile.name.replace(Regex("^(?:dl_)?\d+_"), "")
+                val newlyCaptured = if (isDuplicateOldZip) {
+                    listener.onLog("[WARN] Vòng $cycle: Phát hiện file '${rawCaptured?.name}' trùng y hệt bản cũ (${latestCodeFile?.name}, ${(rawCaptured?.length() ?: 0L) / 1024} KB) — bỏ qua, không lưu trùng Kho file.")
+                    try { rawCaptured?.delete() } catch (_: Exception) {}
+                    null
+                } else {
+                    rawCaptured
+                }
                 if (newlyCaptured != null && newlyCaptured != latestCodeFile) {
                     val outDir = newlyCaptured.parentFile ?: File(".")
                     latestDiffReport = ZipDiffAnalyzer.analyze(previousCodeZip ?: latestCodeFile, newlyCaptured, outDir, cycle)
@@ -647,7 +705,7 @@ class OrchestratorEngine(
                         }
                         latestCoderData = bridge.sendPromptWithRetry(coderSlot, hotfixPrompt, prefs.stableSeconds, prefs.maxRetries, allowPromptResend = false)
                         if (cancelled) return
-                        val fixedZip = bridge.tryCaptureLatestFileFromReply(coderSlot)
+                        val fixedZip = bridge.tryCaptureLatestFileFromReply(coderSlot, onlyLatestResponse = true)
                         if (fixedZip != null && fixedZip != latestCodeFile) {
                             latestDiffReport = ZipDiffAnalyzer.analyze(previousCodeZip, fixedZip, outDir, cycle)
                             latestCodeFile = fixedZip
@@ -913,12 +971,17 @@ class OrchestratorEngine(
         return sb.toString()
     }
 
-    private fun buildAutoSummaryPrompt(): String {
+    private fun buildAutoSummaryPrompt(requestZipExport: Boolean = false): String {
+        val zipClause = if (requestZipExport) {
+            "\n4. ĐÍNH KÈM / XUẤT LUÔN FILE .ZIP MÃ NGUỒN PHIÊN BẢN MỚI NHẤT HIỆN TẠI để hệ thống đồng bộ cho đội Chuyên gia kiểm tra. (Nếu sandbox phiên cũ đã hết hạn không còn tệp để nén lại, hãy ghi rõ và liệt kê đầy đủ cây thư mục + tên các file/hàm chính.)"
+        } else {
+            ""
+        }
         return """
 Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ trong cuộc trò chuyện này bằng tiếng Việt dễ hiểu:
 1. Phiên bản hiện tại mới nhất là bản nào?
 2. Những tính năng/màn hình nào đã hoàn thiện ổn định (KHÔNG ĐƯỢC làm hỏng)?
-3. Những lỗi hoặc việc nào còn dang dở cần làm tiếp?
+3. Những lỗi hoặc việc nào còn dang dở cần làm tiếp?$zipClause
 (Không hỏi ngược lại người dùng. Trả lời thẳng trọng tâm.)
         """.trimIndent()
     }

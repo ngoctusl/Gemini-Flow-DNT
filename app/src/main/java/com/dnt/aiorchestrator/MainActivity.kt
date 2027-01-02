@@ -15,6 +15,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
@@ -90,6 +92,8 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private var activeArchiveSubTab: Int = 0
     private var activeLogFilter: LogFilter = LogFilter.ALL
     private var advancedExpanded: Boolean = false
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var logRefreshScheduled: Boolean = false
     private var pipelineJob: Job? = null
     private val attachedInputs = ArrayList<ProcessedInputFile>()
 
@@ -742,6 +746,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         btnLogFilterZip.setOnClickListener { setLogFilter(LogFilter.FILE_ZIP) }
         btnLogFilterErrors.setOnClickListener { setLogFilter(LogFilter.ERRORS) }
 
+        findViewById<Button>(R.id.btnCopyErrors).setOnClickListener { copyErrorsOnlyToClipboard() }
         findViewById<Button>(R.id.btnCopyLogs).setOnClickListener { copyDiagnosticLogsToClipboard() }
         findViewById<Button>(R.id.btnExportReport).setOnClickListener { exportAndShareReport() }
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
@@ -883,6 +888,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         val tabs = listOf(tabStudio, tabWebViews, tabLogs, tabSettings)
         tabs.forEachIndexed { idx, btn ->
             val selected = idx == index
+            btn.backgroundTintList = null
             btn.setTextColor(if (selected) primaryColor else mutedColor)
             btn.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             if (selected) {
@@ -1292,6 +1298,37 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
     }
 
+    private fun copyErrorsOnlyToClipboard() {
+        lifecycleScope.launch {
+            val activeSlots = prefs.getActiveSlots()
+            val liveUrls = webBridge.getCurrentUrlsMap(activeSlots)
+            val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+            val wvPkg = try { WebViewCompat.getCurrentWebViewPackage(this@MainActivity) } catch (_: Exception) { null }
+            val wvInfo = if (wvPkg != null) "${wvPkg.packageName} v${wvPkg.versionName}" else "không rõ"
+            val (totalLines, errCount, warnCount) = flightRecorder.getStats()
+            val sessionFiles = webBridge.getSessionFilesDir().listFiles()
+                ?.filter { it.isFile }
+                ?.sortedByDescending { it.lastModified() }
+                ?.take(10)
+                ?: emptyList()
+            val report = buildString {
+                append("Báo lỗi Gemini Flow - DNT v${updateManager.getCurrentVersionName()} ($nowStr)\n")
+                append("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | ${Build.MANUFACTURER} ${Build.MODEL} | WebView: $wvInfo\n")
+                append("Thống kê: $totalLines dòng | $errCount lỗi | $warnCount cảnh báo | Trạng thái: ${tvHeaderStatus.text}\n")
+                append("Đội hình: Manager=${prefs.getManagerSlot().shortLabel}, Coder=${prefs.getCoderSlot().shortLabel} (${liveUrls[prefs.getCoderSlot().name] ?: "?"})\n")
+                if (sessionFiles.isNotEmpty()) {
+                    append("File gần nhất: ${sessionFiles.joinToString(", ") { "${it.name} (${(it.length() / 1024).coerceAtLeast(1)}KB)" }}\n")
+                }
+                append("```text\n")
+                append(flightRecorder.getErrorReportText().trimEnd())
+                append("\n```")
+            }
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Gemini Flow Error Report", report))
+            toast("Đã copy gói báo lỗi ($errCount lỗi, $warnCount cảnh báo)! Dán trực tiếp lên chat để sửa ngay.")
+        }
+    }
+
     private fun copyDiagnosticLogsToClipboard() {
         lifecycleScope.launch {
             val diag = buildDiagnosticLogText()
@@ -1373,17 +1410,29 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         renderLogConsole(scrollToBottom = true)
     }
 
+    private fun isLogScrollNearBottom(): Boolean {
+        val child = scrollLogs.getChildAt(0) ?: return true
+        val diff = child.bottom - (scrollLogs.height + scrollLogs.scrollY)
+        return diff <= dp(72)
+    }
+
     private fun renderLogConsole(scrollToBottom: Boolean) {
+        val wasNearBottom = isLogScrollNearBottom()
+        val savedScrollY = scrollLogs.scrollY
         val (total, errs, warns) = flightRecorder.getStats()
-        val filtered = flightRecorder.getFilteredEntries(activeLogFilter)
-        tvLogStats.text = "Hiển thị ${filtered.size}/$total dòng • $errs lỗi • $warns cảnh báo (Tự lưu lịch sử)"
-        btnSubTabLogs.text = if (errs > 0) "Nhật ký ($errs lỗi)" else "Nhật ký ($total)"
-        if (filtered.isEmpty()) {
+        val filteredAll = flightRecorder.getFilteredEntries(activeLogFilter)
+        val displayList = if (filteredAll.size > 400) filteredAll.takeLast(400) else filteredAll
+        val errBadge = errs + warns
+        btnLogFilterErrors.text = if (errBadge > 0) "Lỗi/CB ($errBadge)" else "Lỗi/CB"
+        tvLogStats.text = "Hiển thị ${displayList.size}/$total dòng • $errs lỗi • $warns cảnh báo" +
+            if (!wasNearBottom && !scrollToBottom && activeArchiveSubTab == 2) " • Đang tạm giữ vị trí cuộn" else ""
+        btnSubTabLogs.text = if (errs > 0) "Log ($errs lỗi)" else "Log (${formatCompactCount(total)})"
+        if (displayList.isEmpty()) {
             tvLogConsole.text = if (total == 0) "Chưa có nhật ký chạy." else "Không có dòng nào khớp bộ lọc hiện tại."
             return
         }
         val sb = SpannableStringBuilder()
-        for (entry in filtered) {
+        for (entry in displayList) {
             val start = sb.length
             sb.append(entry.formatted()).append("\n")
             val color = when (entry.severity) {
@@ -1397,8 +1446,17 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             sb.setSpan(ForegroundColorSpan(color), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         tvLogConsole.text = sb
-        if (scrollToBottom && activeArchiveSubTab == 2) {
-            scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+        if (activeArchiveSubTab == 2) {
+            scrollLogs.post {
+                if (scrollToBottom || wasNearBottom) {
+                    val child = scrollLogs.getChildAt(0)
+                    if (child != null) {
+                        scrollLogs.scrollTo(0, (child.bottom - scrollLogs.height).coerceAtLeast(0))
+                    }
+                } else {
+                    scrollLogs.scrollTo(0, savedScrollY)
+                }
+            }
         }
     }
 
@@ -1406,11 +1464,21 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         flightRecorder.record(line)
         runOnUiThread {
             if (activeArchiveSubTab == 2) {
-                renderLogConsole(scrollToBottom = true)
+                if (!logRefreshScheduled) {
+                    logRefreshScheduled = true
+                    uiHandler.postDelayed({
+                        logRefreshScheduled = false
+                        if (activeArchiveSubTab == 2) {
+                            renderLogConsole(scrollToBottom = false)
+                        }
+                    }, 350L)
+                }
             } else {
                 val (total, errs, warns) = flightRecorder.getStats()
+                val errBadge = errs + warns
+                btnLogFilterErrors.text = if (errBadge > 0) "Lỗi/CB ($errBadge)" else "Lỗi/CB"
                 tvLogStats.text = "$total dòng • $errs lỗi • $warns cảnh báo (Tự lưu lịch sử)"
-                btnSubTabLogs.text = if (errs > 0) "Nhật ký ($errs lỗi)" else "Nhật ký ($total)"
+                btnSubTabLogs.text = if (errs > 0) "Log ($errs lỗi)" else "Log (${formatCompactCount(total)})"
             }
         }
     }
@@ -1559,6 +1627,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
             }
         }
+    }
+
+    private fun formatCompactCount(n: Int): String {
+        return if (n >= 1000) String.format(java.util.Locale.US, "%.1fk", n / 1000.0) else n.toString()
     }
 
     private fun toast(msg: String) {

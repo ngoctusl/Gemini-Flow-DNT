@@ -665,9 +665,13 @@
                     android:layout_marginEnd="2dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:text="Dự án"
                     android:textAllCaps="false"
-                    android:textSize="12sp"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
 
                 <Button
@@ -679,9 +683,13 @@
                     android:layout_marginEnd="2dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:text="Kho file"
                     android:textAllCaps="false"
-                    android:textSize="12sp"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
 
                 <Button
@@ -692,9 +700,13 @@
                     android:layout_marginStart="2dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="Nhật ký"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="Log"
                     android:textAllCaps="false"
-                    android:textSize="12sp"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -743,45 +755,66 @@
                     android:layout_marginBottom="8dp">
 
                     <Button
+                        android:id="@+id/btnCopyErrors"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1.15"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        android:backgroundTint="#DC2626"
+                        android:text="Copy Lỗi"
+                        android:textColor="@android:color/white"
+                        android:textAllCaps="false"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <Button
                         android:id="@+id/btnCopyLogs"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
                         android:layout_weight="1"
+                        android:layout_marginStart="5dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
                         android:backgroundTint="@color/accent"
-                        android:text="Chép Log"
+                        android:text="Chép hết"
                         android:textAllCaps="false"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnExportReport"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
-                        android:layout_weight="1.15"
-                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="5dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
                         android:backgroundTint="@color/primary"
-                        android:text="Chia sẻ (.md)"
+                        android:text="Xuất .md"
                         android:textAllCaps="false"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnClearLogs"
                         android:layout_width="wrap_content"
                         android:layout_height="38dp"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="5dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:backgroundTint="#64748B"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
                         android:text="Xóa"
                         android:textAllCaps="false"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -877,7 +910,6 @@
                         android:lineSpacingExtra="2dp"
                         android:text="Chưa có nhật ký chạy."
                         android:textColor="@color/console_text"
-                        android:textIsSelectable="true"
                         android:textSize="11sp" />
                 </ScrollView>
             </LinearLayout>

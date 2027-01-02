@@ -20,8 +20,8 @@ android {
         applicationId = "com.dnt.aiorchestrator"
         minSdk = 24
         targetSdk = 34
-        versionCode = 31
-        versionName = "1.0.30"
+        versionCode = 34
+        versionName = "1.0.33"
     }
 
     signingConfigs {

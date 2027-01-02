@@ -35,6 +35,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 class AiWebBridge(
     private val context: Context,
@@ -46,6 +47,9 @@ class AiWebBridge(
     private val pendingReplies = LinkedHashMap<AiSlot, CompletableDeferred<String>>()
     private val pendingReadyChecks = LinkedHashMap<AiSlot, CompletableDeferred<Boolean>>()
     private val pendingUploadFile = LinkedHashMap<AiSlot, File>()
+    private val pendingUploadResult = LinkedHashMap<AiSlot, CompletableDeferred<Boolean>>()
+    private val activeRunId = LinkedHashMap<AiSlot, Long>()
+    private val runIdGen = AtomicLong(1L)
     private val lastFileBySlot = LinkedHashMap<AiSlot, File>()
     private val ioExecutor = Executors.newCachedThreadPool()
     private val lastConsoleErrMs = LinkedHashMap<AiSlot, Long>()
@@ -113,11 +117,18 @@ class AiWebBridge(
             low.contains("deepseek.com/a/chat/s/")
     }
 
-    suspend fun tryCaptureLatestFileFromReply(slot: AiSlot): File? {
+    suspend fun tryCaptureLatestFileFromReply(
+        slot: AiSlot,
+        maxWaitSeconds: Int = 16,
+        allowDownloadFallback: Boolean = true,
+        onlyLatestResponse: Boolean = true
+    ): File? {
         val wv = webViews[slot] ?: return latestCapturedFile
         val beforeTs = latestCapturedFile?.lastModified() ?: 0L
         val triggerStartMs = System.currentTimeMillis()
-        onLog("[ZIP] [${slot.shortLabel}] Bắt đầu quét thẻ tải .zip trong phản hồi (chờ tối đa 16s)...")
+        val waitSecs = maxWaitSeconds.coerceIn(3, 25)
+        val scanDesc = if (onlyLatestResponse) "phản hồi mới nhất" else "3 phản hồi gần nhất"
+        onLog("[ZIP] [${slot.shortLabel}] Bắt đầu quét thẻ tải .zip trong $scanDesc (chờ tối đa ${waitSecs}s)...")
         val js = """
             (function() {
               try {
@@ -130,10 +141,12 @@ class AiWebBridge(
                   return ((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).toLowerCase().trim();
                 }
 
+                var onlyLatest = $onlyLatestResponse;
                 var nodes = document.querySelectorAll('model-response, message-content, [data-message-author-role="assistant"]');
                 var scopes = [];
                 if (nodes.length > 0) scopes.push(nodes[nodes.length - 1]);
-                if (nodes.length > 1) scopes.push(nodes[nodes.length - 2]);
+                if (!onlyLatest && nodes.length > 1) scopes.push(nodes[nodes.length - 2]);
+                if (!onlyLatest && nodes.length > 2) scopes.push(nodes[nodes.length - 3]);
                 if (scopes.length === 0) scopes.push(document);
 
                 for (var sc = 0; sc < scopes.length; sc++) {
@@ -211,7 +224,8 @@ class AiWebBridge(
         """.trimIndent()
         mainHandler.post { wv.evaluateJavascript(js, null) }
         // Wait up to 16 seconds for multi-MB ZIP capture via DownloadListener or blob hook
-        for (i in 1..32) {
+        val totalTicks = waitSecs * 2
+        for (i in 1..totalTicks) {
             delay(500L)
             val cur = latestCapturedFile
             if (cur != null && cur.lastModified() > beforeTs && cur.length() > 0) {
@@ -220,15 +234,17 @@ class AiWebBridge(
                 return cur
             }
         }
-        onLog("[ZIP] [${slot.shortLabel}] Hết 16s chờ WebView — chuyển sang quét dự phòng thư mục Download/ (3 phút gần đây)...")
-        val fromDownloads = importRecentZipFromDownloads(triggerStartMs - 180_000L)
-        if (fromDownloads != null) {
-            latestCapturedFile = fromDownloads
-            lastFileBySlot[slot] = fromDownloads
-            onLog("[ZIP] [${slot.shortLabel}] Đã đồng bộ file ZIP mới từ thư mục Download (kiểu GitHub Push): ${fromDownloads.name} (${fromDownloads.length() / 1024} KB)")
-            return fromDownloads
+        if (allowDownloadFallback) {
+            onLog("[ZIP] [${slot.shortLabel}] Hết ${waitSecs}s chờ WebView — chuyển sang quét dự phòng thư mục Download/ (3 phút gần đây)...")
+            val fromDownloads = importRecentZipFromDownloads(triggerStartMs - 180_000L)
+            if (fromDownloads != null) {
+                latestCapturedFile = fromDownloads
+                lastFileBySlot[slot] = fromDownloads
+                onLog("[ZIP] [${slot.shortLabel}] Đã đồng bộ file ZIP mới từ thư mục Download (kiểu GitHub Push): ${fromDownloads.name} (${fromDownloads.length() / 1024} KB)")
+                return fromDownloads
+            }
         }
-        onLog("[WARN] [${slot.shortLabel}] Không thu được file .zip mới nào (cả WebView lẫn Download/).")
+        onLog("[WARN] [${slot.shortLabel}] Không thu được file .zip mới nào sau ${waitSecs}s.")
         return latestCapturedFile
     }
 
@@ -375,7 +391,8 @@ class AiWebBridge(
                     val fileToUpload = pendingUploadFile.remove(slot)
                     if (fileToUpload != null && fileToUpload.exists() && filePathCallback != null) {
                         filePathCallback.onReceiveValue(arrayOf(Uri.fromFile(fileToUpload)))
-                        onLog("[${slot.shortLabel}] Đã tự động nạp file đính kèm: ${fileToUpload.name}")
+                        pendingUploadResult.remove(slot)?.complete(true)
+                        onLog("[FILE] [${slot.shortLabel}] Đã tự động nạp file đính kèm: ${fileToUpload.name}")
                         return true
                     }
                     return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
@@ -613,10 +630,20 @@ class AiWebBridge(
 
     fun getWebView(slot: AiSlot): WebView? = webViews[slot]
 
+    fun stopSlotTimers(slot: AiSlot) {
+        activeRunId[slot] = -1L
+        val wv = webViews[slot] ?: return
+        val js = "(function(){try{window.__dntRunId=-1;if(window.__dntActiveTimers){for(var i=0;i<window.__dntActiveTimers.length;i++){clearInterval(window.__dntActiveTimers[i]);clearTimeout(window.__dntActiveTimers[i]);}window.__dntActiveTimers=[];}if(window.__dntPollTimer){clearInterval(window.__dntPollTimer);window.__dntPollTimer=null;}if(window.__dntIdleWaitTimer){clearInterval(window.__dntIdleWaitTimer);window.__dntIdleWaitTimer=null;}}catch(e){}})();"
+        mainHandler.post { wv.evaluateJavascript(js, null) }
+    }
+
     fun removeSlotWebView(slot: AiSlot): WebView? {
+        stopSlotTimers(slot)
         pendingReplies.remove(slot)?.cancel()
         pendingReadyChecks.remove(slot)?.cancel()
+        pendingUploadResult.remove(slot)?.cancel()
         pendingUploadFile.remove(slot)
+        activeRunId.remove(slot)
         return webViews.remove(slot)
     }
 
@@ -633,6 +660,7 @@ class AiWebBridge(
     }
 
     fun cancelAllPending() {
+        webViews.keys.toList().forEach { stopSlotTimers(it) }
         val replies = pendingReplies.values.toList()
         pendingReplies.clear()
         replies.forEach { if (!it.isCompleted) it.cancel() }
@@ -640,6 +668,11 @@ class AiWebBridge(
         val checks = pendingReadyChecks.values.toList()
         pendingReadyChecks.clear()
         checks.forEach { if (!it.isCompleted) it.cancel() }
+
+        val uploads = pendingUploadResult.values.toList()
+        pendingUploadResult.clear()
+        uploads.forEach { if (!it.isCompleted) it.cancel() }
+        pendingUploadFile.clear()
     }
 
     suspend fun sendPromptWithRetry(
@@ -649,26 +682,50 @@ class AiWebBridge(
         maxRetries: Int = 2,
         attachFile: File? = null,
         timeoutMs: Long = 240_000L,
-        allowPromptResend: Boolean = true
+        allowPromptResend: Boolean = true,
+        fallbackPromptIfAttachFails: String? = null
     ): String {
         var lastReply = ""
         val totalAttempts = if (allowPromptResend) maxRetries.coerceIn(0, 4) + 1 else 1
-        val promptPreview = prompt.replace("\n", " ").replace(Regex("\\s+"), " ").trim().take(100)
-        val attachDesc = if (attachFile != null && attachFile.exists()) "${attachFile.name} (${attachFile.length() / 1024} KB)" else "không"
+        var usedInlineFallback = false
         for (attempt in 1..totalAttempts) {
             val attemptStart = System.currentTimeMillis()
-            onLog("[AI] Gửi -> ${slot.shortLabel} (lần $attempt/$totalAttempts) | ${prompt.length} ký tự | đính kèm=$attachDesc | stable=${stableSeconds}s | timeout=${timeoutMs / 1000}s | '${promptPreview}...'")
-            if (attachFile != null && attachFile.exists()) {
-                attachFileToSlot(slot, attachFile)
-                delay(1800L)
+            var effectivePrompt = prompt
+            var effectiveAttachDesc = if (attachFile != null && attachFile.exists() && !usedInlineFallback) "${attachFile.name} (${attachFile.length() / 1024} KB)" else "không"
+            if (attachFile != null && attachFile.exists() && !usedInlineFallback) {
+                val attachedOk = attachFileToSlot(slot, attachFile)
+                if (attachedOk) {
+                    delay(2200L)
+                } else if (!fallbackPromptIfAttachFails.isNullOrBlank()) {
+                    onLog("[WARN] [${slot.shortLabel}] Đính kèm '${attachFile.name}' không kích hoạt được -> tự động chuyển sang gửi nội dung trực tiếp trong tin nhắn!")
+                    effectivePrompt = fallbackPromptIfAttachFails
+                    effectiveAttachDesc = "fallback-inline"
+                    usedInlineFallback = true
+                } else {
+                    delay(1200L)
+                }
+            } else if (usedInlineFallback && !fallbackPromptIfAttachFails.isNullOrBlank()) {
+                effectivePrompt = fallbackPromptIfAttachFails
+                effectiveAttachDesc = "fallback-inline"
             }
-            val reply = sendPromptAndWait(slot, prompt, stableSeconds, timeoutMs)
+            val promptPreview = effectivePrompt.replace("\n", " ").replace(Regex("\\s+"), " ").trim().take(100)
+            onLog("[AI] Gửi -> ${slot.shortLabel} (lần $attempt/$totalAttempts) | ${effectivePrompt.length} ký tự | đính kèm=$effectiveAttachDesc | stable=${stableSeconds}s | timeout=${timeoutMs / 1000}s | '${promptPreview}...'")
+            val reply = sendPromptAndWait(slot, effectivePrompt, stableSeconds, timeoutMs)
             val elapsedSec = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - attemptStart) / 1000.0)
             val isErr = isErrorOrEmptyReply(reply)
             val replyPreview = reply.replace("\n", " ").replace(Regex("\\s+"), " ").trim().take(120)
             onLog("[AI] <- ${slot.shortLabel} xong sau ${elapsedSec}s | ${reply.length} ký tự | lỗi=$isErr | '${replyPreview}'")
             lastReply = reply
             if (!isErr) {
+                if (!usedInlineFallback && attachFile != null && !fallbackPromptIfAttachFails.isNullOrBlank() && isMissingAttachmentReply(reply)) {
+                    onLog("[WARN] [${slot.shortLabel}] AI báo không nhận được tệp '${attachFile.name}' -> tự động gửi lại bằng nội dung trực tiếp!")
+                    usedInlineFallback = true
+                    val fbStart = System.currentTimeMillis()
+                    val fbReply = sendPromptAndWait(slot, fallbackPromptIfAttachFails, stableSeconds, timeoutMs)
+                    val fbSec = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - fbStart) / 1000.0)
+                    onLog("[AI] <- ${slot.shortLabel} (fallback) xong sau ${fbSec}s | ${fbReply.length} ký tự")
+                    if (!isErrorOrEmptyReply(fbReply)) return fbReply
+                }
                 return reply
             }
             if (!allowPromptResend) {
@@ -705,6 +762,23 @@ class AiWebBridge(
         return clean.length < 200 && errorHints.any { low.contains(it) }
     }
 
+    private fun isMissingAttachmentReply(reply: String): Boolean {
+        val low = reply.lowercase()
+        val hints = listOf(
+            "không có trong tin nhắn",
+            "không nhận được tệp đính kèm",
+            "chưa được đính kèm",
+            "không thấy file đính kèm",
+            "không thấy tệp đính kèm",
+            "không đính kèm tệp",
+            "file is missing",
+            "no file attached",
+            "didn't attach",
+            "not attached"
+        )
+        return hints.any { low.contains(it) }
+    }
+
     private fun tryClickRetryButton(slot: AiSlot) {
         val wv = webViews[slot] ?: return
         val js = """
@@ -726,43 +800,90 @@ class AiWebBridge(
         mainHandler.post { wv.evaluateJavascript(js, null) }
     }
 
-    fun attachFileToSlot(slot: AiSlot, file: File) {
-        val wv = webViews[slot] ?: return
-        if (!file.exists()) return
+    suspend fun attachFileToSlot(slot: AiSlot, file: File): Boolean {
+        val wv = webViews[slot] ?: return false
+        if (!file.exists()) return false
+        val deferred = CompletableDeferred<Boolean>()
         pendingUploadFile[slot] = file
-        onLog("[${slot.shortLabel}] Đang tự đính kèm file '${file.name}'...")
+        pendingUploadResult[slot]?.cancel()
+        pendingUploadResult[slot] = deferred
+        val isImageFile = file.name.endsWith(".png", true) || file.name.endsWith(".jpg", true) || file.name.endsWith(".jpeg", true) || file.name.endsWith(".webp", true)
+        onLog("[FILE] [${slot.shortLabel}] Đang tự đính kèm file '${file.name}' (${file.length() / 1024} KB)...")
         val js = """
             (function() {
               try {
-                var inputs = document.querySelectorAll('input[type="file"]');
-                if (inputs.length > 0) {
-                  inputs[inputs.length - 1].click();
-                  AndroidAiBridge.onStatus('[FILE] Đã kích hoạt trực tiếp input[type=file] (số lượng=' + inputs.length + ').');
+                var isImage = $isImageFile;
+                function isVis(el) {
+                  if (!el) return false;
+                  var r = el.getBoundingClientRect();
+                  return r.width > 0 && r.height > 0 && el.offsetParent !== null;
+                }
+                function pickBestInput(root) {
+                  var ins = (root || document).querySelectorAll('input[type="file"]');
+                  if (!ins || ins.length === 0) return null;
+                  if (!isImage) {
+                    for (var k = ins.length - 1; k >= 0; k--) {
+                      var acc = (ins[k].getAttribute('accept') || '').toLowerCase();
+                      if (acc.indexOf('image/') === 0 && acc.indexOf('*') < 0 && acc.indexOf('json') < 0 && acc.indexOf('text') < 0) continue;
+                      return ins[k];
+                    }
+                  }
+                  return ins[ins.length - 1];
+                }
+                var composer = document.querySelector('input-area-v2, .input-area-container, .input-area, rich-textarea, form');
+                var scopedInput = composer ? pickBestInput(composer) : null;
+                if (scopedInput) {
+                  scopedInput.click();
+                  AndroidAiBridge.onStatus('[FILE] Đã kích hoạt input[type=file] trong khung nhập chat.');
                   return;
                 }
                 var btns = document.querySelectorAll('button, [role="button"]');
                 for (var i = 0; i < btns.length; i++) {
                   var b = btns[i];
+                  if (!isVis(b)) continue;
                   var txt = ((b.innerText || b.getAttribute('aria-label') || b.getAttribute('title') || '')).toLowerCase();
-                  if ((txt.indexOf('upload') >= 0 || txt.indexOf('tải tệp') >= 0 || txt.indexOf('đính kèm') >= 0 || txt.indexOf('add file') >= 0 || txt.indexOf('thêm tệp') >= 0) && b.offsetParent !== null) {
+                  if (txt.indexOf('upload') >= 0 || txt.indexOf('tải tệp') >= 0 || txt.indexOf('đính kèm') >= 0 || txt.indexOf('add file') >= 0 || txt.indexOf('thêm tệp') >= 0 || txt.indexOf('open upload') >= 0) {
                     b.click();
                     AndroidAiBridge.onStatus('[FILE] Đã bấm nút đính kèm trên web: ' + txt.slice(0, 40));
                     setTimeout(function() {
-                      var ins = document.querySelectorAll('input[type="file"]');
-                      if (ins.length > 0) {
-                        ins[ins.length - 1].click();
+                      var menuItems = document.querySelectorAll('[role="menuitem"], button');
+                      for (var m = 0; m < menuItems.length; m++) {
+                        var mi = menuItems[m];
+                        if (!isVis(mi) || mi === b) continue;
+                        var mtxt = ((mi.innerText || mi.getAttribute('aria-label') || '')).toLowerCase();
+                        if (mtxt.indexOf('upload file') >= 0 || mtxt.indexOf('tải tệp') >= 0 || mtxt.indexOf('từ thiết bị') >= 0 || mtxt.indexOf('from device') >= 0) {
+                          mi.click();
+                          return;
+                        }
+                      }
+                      var ins2 = pickBestInput(document);
+                      if (ins2) {
+                        ins2.click();
                       } else {
                         AndroidAiBridge.onStatus('[WARN] Đã bấm nút đính kèm nhưng không thấy input[type=file] xuất hiện.');
                       }
-                    }, 450);
+                    }, 480);
                     return;
                   }
+                }
+                var fallbackInput = pickBestInput(document);
+                if (fallbackInput) {
+                  fallbackInput.click();
+                  AndroidAiBridge.onStatus('[FILE] Đã kích hoạt input[type=file] dự phòng.');
+                  return;
                 }
                 AndroidAiBridge.onStatus('[WARN] Không tìm thấy nút đính kèm hoặc input[type=file] trên DOM!');
               } catch (e) {}
             })();
         """.trimIndent()
         mainHandler.post { wv.evaluateJavascript(js, null) }
+        val ok = withTimeoutOrNull(4200L) { deferred.await() } ?: false
+        pendingUploadResult.remove(slot)
+        if (!ok) {
+            pendingUploadFile.remove(slot)
+            onLog("[WARN] [${slot.shortLabel}] Không xác nhận được nạp file '${file.name}' (onShowFileChooser không phản hồi sau 4.2s).")
+        }
+        return ok
     }
 
     private fun captureBlobUrlInWebView(wv: WebView, blobUrl: String, fileName: String) {
@@ -872,10 +993,12 @@ class AiWebBridge(
         timeoutMs: Long = 240_000L
     ): String {
         val wv = webViews[slot] ?: throw IllegalStateException("Chưa khởi tạo WebView cho ${slot.shortLabel}")
+        val runId = runIdGen.incrementAndGet()
+        activeRunId[slot] = runId
         val deferred = CompletableDeferred<String>()
         pendingReplies[slot] = deferred
 
-        val jsPayload = buildSendAndWatchJs(prompt, stableSeconds.coerceIn(4, 25) * 1000, (timeoutMs - 10_000L).coerceAtLeast(60_000L))
+        val jsPayload = buildSendAndWatchJs(prompt, stableSeconds.coerceIn(4, 25) * 1000, (timeoutMs - 10_000L).coerceAtLeast(60_000L), runId)
         mainHandler.post {
             wv.evaluateJavascript(jsPayload, null)
         }
@@ -884,6 +1007,7 @@ class AiWebBridge(
             deferred.await()
         }
         pendingReplies.remove(slot)
+        stopSlotTimers(slot)
         if (result == null) {
             onLog("[${slot.shortLabel}] Hết thời gian chờ tự động (${timeoutMs / 1000}s). Đang thu kết quả hiện có...")
             return captureLatestSyncFallback(slot)
@@ -902,6 +1026,7 @@ class AiWebBridge(
 
     private suspend fun captureLatestSyncFallback(slot: AiSlot): String {
         val wv = webViews[slot] ?: return ""
+        stopSlotTimers(slot)
         val deferred = CompletableDeferred<String>()
         pendingReplies[slot] = deferred
         mainHandler.post {
@@ -919,6 +1044,12 @@ class AiWebBridge(
         }
 
         @JavascriptInterface
+        fun onStatusWithRun(runId: Long, msg: String) {
+            if (activeRunId[slot] != runId) return
+            onLog("[${slot.shortLabel}] $msg")
+        }
+
+        @JavascriptInterface
         fun onInputReady(isReady: Boolean) {
             val d = pendingReadyChecks[slot]
             if (d != null && !d.isCompleted) {
@@ -928,6 +1059,16 @@ class AiWebBridge(
 
         @JavascriptInterface
         fun onResponseReady(text: String) {
+            val clean = text.trim()
+            val deferred = pendingReplies[slot]
+            if (deferred != null && !deferred.isCompleted) {
+                deferred.complete(clean)
+            }
+        }
+
+        @JavascriptInterface
+        fun onResponseReadyWithRun(runId: Long, text: String) {
+            if (activeRunId[slot] != runId) return
             val clean = text.trim()
             val deferred = pendingReplies[slot]
             if (deferred != null && !deferred.isCompleted) {
@@ -978,13 +1119,32 @@ class AiWebBridge(
         """.trimIndent()
     }
 
-    private fun buildSendAndWatchJs(prompt: String, stableMs: Int, maxWaitMs: Long): String {
+    private fun buildSendAndWatchJs(prompt: String, stableMs: Int, maxWaitMs: Long, runId: Long): String {
         val escapedPrompt = JSONObject.quote(prompt)
         return """
             (function() {
               try {
-                if (window.__dntPollTimer) { clearInterval(window.__dntPollTimer); }
-                if (window.__dntIdleWaitTimer) { clearInterval(window.__dntIdleWaitTimer); }
+                var myRunId = $runId;
+                window.__dntRunId = myRunId;
+                if (window.__dntActiveTimers && window.__dntActiveTimers.length) {
+                  for (var ti = 0; ti < window.__dntActiveTimers.length; ti++) {
+                    clearInterval(window.__dntActiveTimers[ti]);
+                    clearTimeout(window.__dntActiveTimers[ti]);
+                  }
+                }
+                window.__dntActiveTimers = [];
+                if (window.__dntPollTimer) { clearInterval(window.__dntPollTimer); window.__dntPollTimer = null; }
+                if (window.__dntIdleWaitTimer) { clearInterval(window.__dntIdleWaitTimer); window.__dntIdleWaitTimer = null; }
+                function isStaleRun() { return window.__dntRunId !== myRunId; }
+                function cleanupMyTimers() {
+                  if (window.__dntActiveTimers && window.__dntActiveTimers.length) {
+                    for (var ci = 0; ci < window.__dntActiveTimers.length; ci++) {
+                      clearInterval(window.__dntActiveTimers[ci]);
+                      clearTimeout(window.__dntActiveTimers[ci]);
+                    }
+                    window.__dntActiveTimers = [];
+                  }
+                }
                 var promptText = $escapedPrompt;
                 var stableMs = $stableMs;
                 var maxWaitMs = $maxWaitMs;
@@ -1122,12 +1282,13 @@ class AiWebBridge(
                   return maxC;
                 }
                 function injectAndWatch() {
+                  if (isStaleRun()) return;
                   var baselineText = getLatestReplyText();
                   var baselineCount = getReplyCount();
                   var input = findInputBox();
                   if (!input) {
-                    AndroidAiBridge.onStatus('Không tìm thấy ô nhập liệu (kiểm tra lại đăng nhập AI này).');
-                    AndroidAiBridge.onResponseReady('');
+                    AndroidAiBridge.onStatusWithRun(myRunId, 'Không tìm thấy ô nhập liệu (kiểm tra lại đăng nhập AI này).');
+                    AndroidAiBridge.onResponseReadyWithRun(myRunId, '');
                     return;
                   }
 
@@ -1142,14 +1303,15 @@ class AiWebBridge(
                     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: promptText }));
                   }
 
-                  setTimeout(function() {
+                  var mySendTimer = setTimeout(function() {
+                    if (isStaleRun()) return;
                     var sendBtn = findSendButton();
                     if (sendBtn) {
                       sendBtn.click();
-                      AndroidAiBridge.onStatus('[DOM] Bơm lệnh vào <' + input.tagName + '> & bấm Gửi (baselineReplies=' + baselineCount + ').');
+                      AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + input.tagName + '> & bấm Gửi (baselineReplies=' + baselineCount + ').');
                     } else {
                       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-                      AndroidAiBridge.onStatus('[DOM] Bơm lệnh vào <' + input.tagName + '> & gửi bằng Enter (baselineReplies=' + baselineCount + ').');
+                      AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + input.tagName + '> & gửi bằng Enter (baselineReplies=' + baselineCount + ').');
                     }
 
                     var lastObserved = baselineText;
@@ -1158,7 +1320,11 @@ class AiWebBridge(
                     var startTs = Date.now();
                     var idleStreak = 0;
 
-                    window.__dntPollTimer = setInterval(function() {
+                    var myPollTimer = setInterval(function() {
+                      if (isStaleRun()) {
+                        clearInterval(myPollTimer);
+                        return;
+                      }
                       var current = getLatestReplyText();
                       var generating = isStillGenerating();
                       var curCount = getReplyCount();
@@ -1179,45 +1345,56 @@ class AiWebBridge(
                       }
                       var elapsedStable = Date.now() - lastChangeTs;
                       if (hasChanged && !generating && idleStreak >= 2 && elapsedStable >= stableMs) {
-                        clearInterval(window.__dntPollTimer);
-                        AndroidAiBridge.onStatus('Đã nhận xong phản hồi (' + lastObserved.length + ' ký tự).');
-                        AndroidAiBridge.onResponseReady(lastObserved);
+                        clearInterval(myPollTimer);
+                        cleanupMyTimers();
+                        AndroidAiBridge.onStatusWithRun(myRunId, 'Đã nhận xong phản hồi (' + lastObserved.length + ' ký tự).');
+                        AndroidAiBridge.onResponseReadyWithRun(myRunId, lastObserved);
                       } else if (Date.now() - startTs > maxWaitMs) {
-                        clearInterval(window.__dntPollTimer);
-                        AndroidAiBridge.onStatus('Chạm trần chờ (' + Math.round(maxWaitMs / 1000) + 's), đang thu kết quả hiện có.');
-                        AndroidAiBridge.onResponseReady(lastObserved || '');
+                        clearInterval(myPollTimer);
+                        cleanupMyTimers();
+                        AndroidAiBridge.onStatusWithRun(myRunId, 'Chạm trần chờ (' + Math.round(maxWaitMs / 1000) + 's), đang thu kết quả hiện có.');
+                        AndroidAiBridge.onResponseReadyWithRun(myRunId, lastObserved || '');
                       }
                     }, 1200);
+                    window.__dntPollTimer = myPollTimer;
+                    window.__dntActiveTimers.push(myPollTimer);
                   }, 700);
+                  window.__dntActiveTimers.push(mySendTimer);
                 }
 
                 // Pre-send lock: NEVER stack a new prompt while AI is still generating/thinking!
                 if (isStillGenerating()) {
-                  AndroidAiBridge.onStatus('AI đang chạy dở lệnh trước (Đang suy nghĩ) — tạm giữ lệnh mới, chờ xong hẳn mới gửi...');
+                  AndroidAiBridge.onStatusWithRun(myRunId, 'AI đang chạy dở lệnh trước (Đang suy nghĩ) — tạm giữ lệnh mới, chờ xong hẳn mới gửi...');
                   var preIdleCount = 0;
                   var preWaitStart = Date.now();
-                  window.__dntIdleWaitTimer = setInterval(function() {
+                  var myIdleTimer = setInterval(function() {
+                    if (isStaleRun()) {
+                      clearInterval(myIdleTimer);
+                      return;
+                    }
                     if (!isStillGenerating()) {
                       preIdleCount++;
                       if (preIdleCount >= 2) {
-                        clearInterval(window.__dntIdleWaitTimer);
-                        AndroidAiBridge.onStatus('[DOM] AI đã rảnh sau ' + Math.round((Date.now() - preWaitStart) / 1000) + 's chờ — bắt đầu bơm lệnh mới.');
+                        clearInterval(myIdleTimer);
+                        AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] AI đã rảnh sau ' + Math.round((Date.now() - preWaitStart) / 1000) + 's chờ — bắt đầu bơm lệnh mới.');
                         injectAndWatch();
                       }
                     } else {
                       preIdleCount = 0;
                       if (Date.now() - preWaitStart > 300000) {
-                        clearInterval(window.__dntIdleWaitTimer);
+                        clearInterval(myIdleTimer);
                         injectAndWatch();
                       }
                     }
                   }, 2000);
+                  window.__dntIdleWaitTimer = myIdleTimer;
+                  window.__dntActiveTimers.push(myIdleTimer);
                 } else {
                   injectAndWatch();
                 }
               } catch (err) {
-                AndroidAiBridge.onStatus('Lỗi JS Bridge: ' + err.message);
-                AndroidAiBridge.onResponseReady('');
+                AndroidAiBridge.onStatusWithRun(myRunId, 'Lỗi JS Bridge: ' + err.message);
+                AndroidAiBridge.onResponseReadyWithRun(myRunId, '');
               }
             })();
         """.trimIndent()
