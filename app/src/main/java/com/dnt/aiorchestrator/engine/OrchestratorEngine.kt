@@ -83,7 +83,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.33)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.34)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -674,12 +674,14 @@ class OrchestratorEngine(
 
                 // Auto-download any new file/ZIP produced by Coder & run 0-token local ZIP Diff!
                 val rawCaptured = bridge.tryCaptureLatestFileFromReply(coderSlot, onlyLatestResponse = true)
-                val isDuplicateOldZip = rawCaptured != null && latestCodeFile != null &&
-                    rawCaptured != latestCodeFile &&
-                    rawCaptured.length() == latestCodeFile.length() &&
-                    rawCaptured.name.replace(Regex("^(?:dl_)?\d+_"), "") == latestCodeFile.name.replace(Regex("^(?:dl_)?\d+_"), "")
+                val existingCodeFile = latestCodeFile
+                val stripTsRegex = Regex("^(?:dl_)?\\d+_")
+                val isDuplicateOldZip = rawCaptured != null && existingCodeFile != null &&
+                    rawCaptured != existingCodeFile &&
+                    rawCaptured.length() == existingCodeFile.length() &&
+                    rawCaptured.name.replace(stripTsRegex, "") == existingCodeFile.name.replace(stripTsRegex, "")
                 val newlyCaptured = if (isDuplicateOldZip) {
-                    listener.onLog("[WARN] Vòng $cycle: Phát hiện file '${rawCaptured?.name}' trùng y hệt bản cũ (${latestCodeFile?.name}, ${(rawCaptured?.length() ?: 0L) / 1024} KB) — bỏ qua, không lưu trùng Kho file.")
+                    listener.onLog("[WARN] Vòng $cycle: Phát hiện file '${rawCaptured?.name}' trùng y hệt bản cũ (${existingCodeFile?.name}, ${(rawCaptured?.length() ?: 0L) / 1024} KB) — bỏ qua, không lưu trùng Kho file.")
                     try { rawCaptured?.delete() } catch (_: Exception) {}
                     null
                 } else {
