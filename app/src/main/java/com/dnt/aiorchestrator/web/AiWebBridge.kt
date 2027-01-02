@@ -59,7 +59,7 @@ class AiWebBridge(
         val dir = File(context.filesDir, "session_files")
         if (!dir.exists()) return emptyList()
         return (dir.listFiles() ?: emptyArray())
-            .filter { it.isFile && (it.name.endsWith(".zip", ignoreCase = true) || it.name.startsWith("diff_vong_")) }
+            .filter { it.isFile && (it.name.endsWith(".zip", ignoreCase = true) || it.name.startsWith("diff_vong_") || it.name.startsWith("api_audit_vong_")) }
             .sortedByDescending { it.lastModified() }
             .take(20)
     }
@@ -367,6 +367,8 @@ class AiWebBridge(
         """.trimIndent()
         mainHandler.post { wv.evaluateJavascript(js, null) }
     }
+
+    suspend fun isSlotReady(slot: AiSlot): Boolean = checkInputReady(slot)
 
     private suspend fun checkInputReady(slot: AiSlot): Boolean {
         val wv = webViews[slot] ?: return false
@@ -801,6 +803,7 @@ class AiWebBridge(
                 var input = findInputBox();
                 if (!input) {
                   AndroidAiBridge.onStatus('Không tìm thấy ô nhập liệu (kiểm tra lại đăng nhập AI này).');
+                  AndroidAiBridge.onResponseReady('');
                   return;
                 }
 
@@ -856,6 +859,7 @@ class AiWebBridge(
                 }, 700);
               } catch (err) {
                 AndroidAiBridge.onStatus('Lỗi JS Bridge: ' + err.message);
+                AndroidAiBridge.onResponseReady('');
               }
             })();
         """.trimIndent()

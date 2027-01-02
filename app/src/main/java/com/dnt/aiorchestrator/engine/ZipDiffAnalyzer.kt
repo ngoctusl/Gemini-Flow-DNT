@@ -14,7 +14,9 @@ data class ZipDiffReport(
     val syntaxErrors: List<String>,
     val diffTextFile: File?,
     val hasTruncationRisk: Boolean,
-    val fileTreeSummary: String = ""
+    val fileTreeSummary: String = "",
+    val apiAuditFile: File? = null,
+    val apiHotspotCount: Int = 0
 )
 
 object ZipDiffAnalyzer {
@@ -43,17 +45,21 @@ object ZipDiffAnalyzer {
         val newEntries = readCodeEntries(newZip)
         val syntaxErrors = checkStaticSyntax(newEntries)
         val fileTree = buildFileTreeSummary(newEntries)
+        val apiAudit = buildApiHiddenBugAudit(newEntries, outDir, cycleNumber)
 
         if (prevZip == null || !prevZip.exists() || !prevZip.name.endsWith(".zip", ignoreCase = true)) {
             val totalLines = newEntries.values.sumOf { it.lines().size }
             val synNote = if (syntaxErrors.isEmpty()) "Cú pháp tĩnh: Sạch" else "Phát hiện ${syntaxErrors.size} lỗi cú pháp tĩnh!"
+            val apiNote = if (apiAudit.second > 0) " • ${apiAudit.second} điểm nóng API/catch" else ""
             return ZipDiffReport(
-                humanBadge = "Bản gốc vòng $cycleNumber: ${newEntries.size} file code ($totalLines dòng) • $synNote",
+                humanBadge = "Bản gốc vòng $cycleNumber: ${newEntries.size} file code ($totalLines dòng) • $synNote$apiNote",
                 warnings = emptyList(),
                 syntaxErrors = syntaxErrors,
                 diffTextFile = null,
                 hasTruncationRisk = false,
-                fileTreeSummary = fileTree
+                fileTreeSummary = fileTree,
+                apiAuditFile = apiAudit.first,
+                apiHotspotCount = apiAudit.second
             )
         }
 
@@ -136,7 +142,9 @@ object ZipDiffAnalyzer {
             syntaxErrors = syntaxErrors,
             diffTextFile = diffFile,
             hasTruncationRisk = riskFlag,
-            fileTreeSummary = fileTree
+            fileTreeSummary = fileTree,
+            apiAuditFile = apiAudit.first,
+            apiHotspotCount = apiAudit.second
         )
     }
 
@@ -190,6 +198,72 @@ object ZipDiffAnalyzer {
             if (errors.size >= 12) break
         }
         return errors
+    }
+
+    private fun buildApiHiddenBugAudit(
+        entries: Map<String, String>,
+        outDir: File,
+        cycleNumber: Int
+    ): Pair<File?, Int> {
+        val codeExts = setOf(".kt", ".java", ".dart", ".js", ".ts", ".py")
+        val priorityHints = listOf("api", "service", "bridge", "network", "http", "repo", "client", "loader", "sync", "auth")
+        val sortedPaths = entries.keys
+            .filter { p -> codeExts.any { p.lowercase().endsWith(it) } }
+            .sortedBy { p -> if (priorityHints.any { p.lowercase().contains(it) }) 0 else 1 }
+
+        val sb = StringBuilder()
+        sb.append("=== BÁO CÁO QUÉT ĐIỂM NÓNG LỖI NGẦM & WEB API (VÒNG $cycleNumber) ===\n")
+        sb.append("Tự động trích xuất các dòng code có nguy cơ nuốt lỗi catch, giới hạn phân trang, gọi API/Cookie/CSRF hoặc hardcode tham số.\n\n")
+
+        var totalHotspots = 0
+        for (path in sortedPaths) {
+            val content = entries[path] ?: continue
+            val lines = content.lines()
+            val fileHits = ArrayList<String>()
+            for (idx in lines.indices) {
+                val raw = lines[idx]
+                val low = raw.trim().lowercase()
+                if (low.isEmpty() || low.startsWith("//") || low.startsWith("*") || low.startsWith("/*")) continue
+
+                val tag = when {
+                    low.contains("catch") && (low.contains("{}") || low.contains("empty") || low.contains("null") || low.contains("[]") || (idx + 1 < lines.size && lines[idx + 1].trim().let { it == "\u007d" || it.startsWith("return empty") || it.startsWith("return []") || it.startsWith("return null") })) ->
+                        "SILENT_CATCH"
+                    low.contains("limit=") || low.contains("limit:") || low.contains("pagesize") || low.contains("per_page") ->
+                        "PAGINATION_LIMIT"
+                    low.contains("fetch") || low.contains("xmlhttprequest") || low.contains("httpurlconnection") ||
+                        low.contains("http.get") || low.contains("http.post") || low.contains("dio.") ||
+                        low.contains("evaluatejavascript") || low.contains("csrf") || low.contains("cookie") || low.contains("authorization") ->
+                        "WEB_API_CALL"
+                    low.contains("jsondecode") || low.contains("jsonobject") || low.contains("jsonarray") ->
+                        "JSON_PARSE"
+                    low.contains("caphoc =") || low.contains("hocky =") || low.contains("localhost") || low.contains("127.0.0.1") ->
+                        "HARDCODED_PARAM"
+                    else -> null
+                }
+
+                if (tag != null) {
+                    totalHotspots++
+                    val prevCtx = if (idx > 0) lines[idx - 1].trim().take(100) else ""
+                    val nextCtx = if (idx + 1 < lines.size) lines[idx + 1].trim().take(100) else ""
+                    fileHits.add("  L${idx + 1} [$tag]: ${raw.trim().take(150)}" +
+                        (if (tag == "SILENT_CATCH" && nextCtx.isNotEmpty()) " | next: $nextCtx" else "") +
+                        (if (tag == "WEB_API_CALL" && prevCtx.isNotEmpty() && prevCtx.contains("url", ignoreCase = true)) " | prev: $prevCtx" else ""))
+                    if (fileHits.size >= 14) break
+                }
+            }
+            if (fileHits.isNotEmpty()) {
+                sb.append("[FILE] $path\n")
+                for (h in fileHits) sb.append(h).append("\n")
+                sb.append("\n")
+            }
+            if (sb.length >= 34_000) break
+        }
+
+        if (totalHotspots == 0) return Pair(null, 0)
+        if (!outDir.exists()) outDir.mkdirs()
+        val auditFile = File(outDir, "api_audit_vong_${cycleNumber}_${System.currentTimeMillis()}.txt")
+        auditFile.writeText(sb.toString().take(38_000), StandardCharsets.UTF_8)
+        return Pair(auditFile, totalHotspots)
     }
 
     private fun buildFileTreeSummary(entries: Map<String, String>): String {

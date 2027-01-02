@@ -60,7 +60,7 @@ class OrchestratorEngine(
         cancelled = false
         val managerSlot = prefs.getManagerSlot()
         val coderSlot = prefs.getCoderSlot()
-        val specialists = prefs.getSpecialistSlots()
+        var specialists = prefs.getSpecialistSlots()
         val maxCycles = prefs.maxCycles
         val runFullCycles = prefs.runFullCycles
         val autoTracks = listOf(
@@ -82,7 +82,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.19)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.22)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -156,6 +156,39 @@ class OrchestratorEngine(
                 listener.onLog("Đã nhận bản tóm tắt hiện trạng từ ${coderSlot.shortLabel} (${latestCoderData.length} ký tự).")
                 report.append("## 0. Hiện trạng dự án đang làm dở (từ ${coderSlot.shortLabel})\n\n")
                 report.append(latestCoderData).append("\n\n")
+            }
+
+            // ==================== PRE-FLIGHT CHECK (2s PARALLEL) ====================
+            listener.onPhaseChanged(
+                "KIỂM TRA ĐỘI HÌNH",
+                9,
+                "Đang kiểm tra trạng thái đăng nhập của ${prefs.activeSlotCount} tài khoản AI..."
+            )
+            val readinessMap = coroutineScope {
+                prefs.getActiveSlots().map { s ->
+                    async { Pair(s, bridge.isSlotReady(s)) }
+                }.awaitAll().toMap()
+            }
+            if (cancelled) return
+            val missingCore = ArrayList<String>()
+            if (readinessMap[managerSlot] != true) missingCore.add("${managerSlot.shortLabel} (Tổng hợp)")
+            if (readinessMap[coderSlot] != true) missingCore.add("${coderSlot.shortLabel} (Code)")
+            if (missingCore.isNotEmpty()) {
+                val errMsg = "Tài khoản ${missingCore.joinToString(", ")} chưa đăng nhập hoặc chưa mở khung chat! Hãy vào tab 'Các AI' kiểm tra rồi chạy lại."
+                listener.onLog("[PRE-FLIGHT LỖI] $errMsg")
+                listener.onError(errMsg)
+                return
+            }
+            val readySpecs = specialists.filter { readinessMap[it] == true }
+            val unreadySpecs = specialists.filter { readinessMap[it] != true }
+            if (unreadySpecs.isNotEmpty()) {
+                listener.onLog("[PRE-FLIGHT] Tạm bỏ qua ${unreadySpecs.joinToString(", ") { it.shortLabel }} (chưa đăng nhập) để không kéo chậm đội hình.")
+            }
+            if (readySpecs.isNotEmpty()) {
+                specialists = readySpecs
+                listener.onLog("[PRE-FLIGHT OK] Sẵn sàng: ${managerSlot.shortLabel} (Manager), ${coderSlot.shortLabel} (Coder) + ${specialists.size} Chuyên gia (${specialists.joinToString(", ") { it.shortLabel }}).")
+            } else {
+                listener.onLog("[PRE-FLIGHT CẢNH BÁO] Chưa có Chuyên gia nào đăng nhập sẵn — sẽ thử tiếp với danh sách mặc định.")
             }
 
             // ==================== STEP 0.5: MASTER BLUEPRINT & STAGED ROADMAP ====================
@@ -275,7 +308,7 @@ class OrchestratorEngine(
                     ParsedDispatch(
                         isCompleted = false,
                         finalSummary = "",
-                        cycleGoal = "GĐ $cycle [${currentStage.phase}]: ${currentStage.title}",
+                        cycleGoal = "GĐ $cycle [${currentStage.phaseLabelVi()}]: ${currentStage.title}",
                         humanReport = "Đội ${specialists.size} Chuyên gia đang phân tích song song GĐ $cycle (${currentStage.title}) theo tiêu chí: ${currentStage.acceptanceCriteria}.",
                         assignments = buildTurboStageAssignments(
                             specialists = specialists,
@@ -410,7 +443,12 @@ class OrchestratorEngine(
                     buildFallbackAssignments(specialists, masterGoal, effectiveGoal, latestCoderData, cycle, currentStage.phase)
                 }
 
-                val fileForSpecialists = latestDiffReport?.diffTextFile ?: latestCodeFile
+                val preferApiAudit = (currentStage.phase == "TEST_FIX" || currentStage.phase == "FINAL_QA" || latestDiffReport?.diffTextFile == null)
+                val fileForSpecialists = if (preferApiAudit && latestDiffReport?.apiAuditFile != null) {
+                    latestDiffReport?.apiAuditFile
+                } else {
+                    latestDiffReport?.diffTextFile ?: latestDiffReport?.apiAuditFile ?: latestCodeFile
+                }
                 val attachedLabel = fileForSpecialists?.name ?: ""
                 cycles[cycles.lastIndex] = cycleCard.copy(
                     goal = effectiveGoal,
@@ -628,7 +666,7 @@ class OrchestratorEngine(
                 st.stageNumber == activeCycle -> "[>]"
                 else -> "[ ]"
             }
-            "$mark GĐ ${st.stageNumber} (${st.phase}): ${st.title}"
+            "$mark GĐ ${st.stageNumber} (${st.phaseLabelVi()}): ${st.title}"
         }
     }
 
@@ -649,6 +687,9 @@ class OrchestratorEngine(
         if (latestCoderData.isNotBlank()) {
             sb.append("### Hiện trạng dự án hiện có:\n").append(latestCoderData.take(4500)).append("\n\n")
         }
+        sb.append("### TỰ LÊN Ý TƯỞNG KHI YÊU CẦU CHUNG CHUNG\n")
+        sb.append("- Nếu yêu cầu người dùng ngắn gọn hoặc chung chung, BẮT BUỘC tự đóng vai Giám đốc Sản phẩm (Product Manager): tự chốt 1 ý tưởng app thiết thực, đặt tên app dễ hiểu, chọn sẵn 4–6 tính năng đắt giá nhất mà người dùng phổ thông thực sự cần (kể cả những tiện ích nhỏ họ chưa kịp nghĩ tới), rồi phân bổ lần lượt vào các giai đoạn bên dưới.\n")
+        sb.append("- Luôn chọn giải pháp dễ dùng nhất cho người không rành tin học (chữ rõ, ít bước bấm, giao diện tiếng Việt thân thiện, có dữ liệu mẫu/hướng dẫn nhanh ngay lần đầu mở).\n\n")
         sb.append("### QUY TẮC CHIA GIAI ĐOẠN BẮT BUỘC\n")
         if (mode == WorkMode.NEW_PROJECT) {
             sb.append("- Giai đoạn 1 PHẢI là `SCAFFOLD`: Dựng khung kiến trúc hoàn chỉnh, cấu hình build, mô hình dữ liệu và màn hình chính chạy được ngay.\n")
@@ -922,8 +963,9 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         sb.append("1. **Lọc trùng & xử lý mâu thuẫn:** Nếu các Chuyên gia góp ý trái ngược nhau, tự chốt 1 phương án an toàn nhất.\n")
         sb.append("2. **Giới hạn phạm vi (Scope Cap) & Tiêu chí nghiệm thu:** Bám sát tiêu chí đạt của giai đoạn (`$acceptanceCriteria`), CHỈ chọn **1 đến tối đa 2 đầu việc quan trọng nhất, cùng 1 nhóm chức năng** để Coder làm dứt điểm (KHÔNG để hàm rỗng TODO/placeholder). Nếu có ý tưởng hay cần để sau, ghi đúng 1 dòng cuối: `Hoãn sang vòng sau: <tên ngắn gọn>`.\n")
         if (architectureBlueprint.isNotBlank()) sb.append("   - Giữ đúng kiến trúc gốc: ").append(architectureBlueprint.take(300)).append("\n")
-        sb.append("3. **Chỉ rõ phạm vi sửa:** Nêu rõ cần sửa file/màn hình nào, giữ nguyên 100% tính năng cũ đang chạy tốt, TĂNG PHIÊN BẢN lên +1 và không hỏi lại người dùng.\n")
-        sb.append("4. Yêu cầu Coder cuối phản hồi tóm tắt 3 dòng dễ hiểu: (1) Đã sửa gì, (2) Có ảnh hưởng tính năng cũ không, (3) Phiên bản mới là bao nhiêu.")
+        sb.append("3. **Chỉ rõ phạm vi sửa & Xuất file ZIP:** Nêu rõ cần sửa file/màn hình nào, giữ nguyên 100% tính năng cũ đang chạy tốt, TĂNG PHIÊN BẢN lên +1, không hỏi lại người dùng, và **BẮT BUỘC xuất file .zip dự án hoàn chỉnh để tải về** ở cuối phản hồi.\n")
+        sb.append("4. **Hộp đen báo lỗi Web API (nếu dự án gọi API web):** Không được nuốt lỗi `catch` im lặng trả list rỗng — bắt buộc hiện rõ tên API + mã lỗi HTTP/thông điệp lỗi để người dùng dễ chép gửi sửa nếu server web thay đổi.\n")
+        sb.append("5. Yêu cầu Coder cuối phản hồi tóm tắt 3 dòng dễ hiểu: (1) Đã sửa gì, (2) Có ảnh hưởng tính năng cũ không, (3) Phiên bản mới là bao nhiêu.")
         return sb.toString()
     }
 

@@ -1,8 +1,7 @@
-# Gemini Flow - DNT (v1.0.19)
+# Gemini Flow - DNT (v1.0.22)
 
-Ứng dụng Android (Kotlin Native) điều phối tự động **3 đến 12 tài khoản AI web độc lập** với **Tự cân tải theo tốc độ thực tế**, **Tách nhỏ 10 vai kỹ sư**, và **Quorum 30 giây không chờ con lag**.
+Ứng dụng Android (Kotlin Native) điều phối tự động **3 đến 12 tài khoản AI web độc lập** — đầy đủ năng lực từ tự lên ý tưởng xây app mới cho người không rành tin học đến **tự quét lỗi ngầm Web API 0-token** cho dự án sẵn có.
 
-## Điểm mới ở v1.0.19
-1. **Mở rộng tối đa 12 tài khoản AI độc lập (`TK 1`–`TK 12`):** 1 Manager + 1 Coder + tối đa **10 Chuyên gia chạy song song** với 10 vai kỹ sư đã được chẻ nhỏ không giẫm chân nhau, kèm nút `+ Thêm AI` / `- Bớt 1 AI`.
-2. **Tự đo tốc độ & Cân tải thông minh (`Adaptive Load Balancer`):** App tự đo tốc độ phản hồi thực tế từng AI sau mỗi vòng; vòng sau các con nhanh nhất tự nhận mảng nặng + file đính kèm đầy đủ, còn con chậm nhất tự động được giảm tải nhẹ (ngữ cảnh gọn, tối đa 3 ý chính, không ép tải file nặng) để cả đội về đích đều nhau.
-3. **Chốt chặn Quorum 30 giây (không bao giờ treo vì 1 con lag):** Khi đa số Chuyên gia đã trả lời xong, app chỉ đợi thêm tối đa 30 giây cho con chậm nhất rồi tự thu bản nháp hiện có chuyển thẳng về Manager tổng hợp.
+## Điểm mới ở v1.0.22
+1. **Bộ Quét Lỗi Ngầm & Điểm nóng Web API cục bộ (0-token):** Tự động quét toàn bộ mã nguồn trong file `.zip` ngay từ Vòng 1 (ưu tiên các file `api/service/bridge/network/sync`) để bóc tách mọi dòng code có nguy cơ nuốt lỗi `catch`, giới hạn phân trang (`limit=`), gọi API/Cookie/CSRF, parse JSON hoặc gán cứng tham số thành file `api_audit_vong_X.txt` gửi thẳng cho đội Chuyên gia QA soi.
+2. **Cấy "Hộp đen báo lỗi Web API" bắt buộc:** Ép Coder không bao giờ nuốt lỗi `catch` im lặng trả danh sách rỗng — luôn ghi rõ tên API + mã lỗi HTTP để dễ truy vết ngay cả khi máy chủ web thay đổi cấu trúc.

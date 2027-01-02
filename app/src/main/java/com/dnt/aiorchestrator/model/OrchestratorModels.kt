@@ -102,7 +102,16 @@ data class RoadmapStage(
     val title: String,
     val acceptanceCriteria: String,
     val completed: Boolean = false
-)
+) {
+    fun phaseLabelVi(): String = when (phase) {
+        "SCAFFOLD" -> "Dựng khung"
+        "FEATURE" -> "Tính năng"
+        "TEST_FIX" -> "Sửa lỗi"
+        "UPGRADE_POLISH" -> "Nâng cấp"
+        "FINAL_QA" -> "Chốt bản sạch"
+        else -> phase
+    }
+}
 
 data class ProjectRecord(
     val id: String,

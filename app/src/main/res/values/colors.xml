@@ -6,8 +6,13 @@
     <color name="danger">#DC2626</color>
     <color name="bg_page">#F1F5F9</color>
     <color name="card_bg">#FFFFFF</color>
+    <color name="surface_soft">#F8FAFC</color>
+    <color name="indigo_soft">#EEF2FF</color>
     <color name="text_primary">#0F172A</color>
     <color name="text_secondary">#475569</color>
+    <color name="text_muted">#64748B</color>
     <color name="border_subtle">#E2E8F0</color>
+    <color name="console_bg">#0F172A</color>
+    <color name="console_text">#E2E8F0</color>
     <color name="white">#FFFFFF</color>
 </resources>

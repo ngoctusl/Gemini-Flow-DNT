@@ -5,7 +5,7 @@
     android:orientation="vertical"
     android:background="@color/bg_page">
 
-    <!-- Modern Gradient Top Header -->
+    <!-- Compact Gradient Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -13,9 +13,9 @@
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="14dp"
-        android:paddingBottom="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="11dp"
+        android:paddingBottom="11dp"
         android:elevation="4dp">
 
         <LinearLayout
@@ -29,15 +29,15 @@
                 android:layout_height="wrap_content"
                 android:text="Gemini Flow - DNT"
                 android:textColor="@color/white"
-                android:textSize="18sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvHeaderStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Sẵn sàng • Giữ mạch chat &amp; Soi Diff chống cắt code"
+                android:layout_marginTop="1dp"
+                android:text="● Sẵn sàng điều phối Đa-AI"
                 android:textColor="#C7D2FE"
                 android:textSize="11sp"
                 android:maxLines="1"
@@ -50,11 +50,11 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_version_pill"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
+            android:paddingStart="11dp"
+            android:paddingEnd="11dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="v1.0.19"
+            android:text="v1.0.23"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -66,7 +66,7 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- TAB 2: MULTI-AI WEBVIEWS HUB (uses INVISIBLE when hidden so JS stays alive) -->
+        <!-- TAB 2: MULTI-AI WEBVIEWS HUB (INVISIBLE when hidden so JS stays alive) -->
         <LinearLayout
             android:id="@+id/panelWebViews"
             android:layout_width="match_parent"
@@ -75,67 +75,116 @@
             android:background="@color/white"
             android:visibility="invisible">
 
-            <!-- Dynamic Slot Switcher Row -->
-            <HorizontalScrollView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="#0F172A"
-                android:scrollbars="none"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp">
-
-                <LinearLayout
-                    android:id="@+id/containerSlotButtons"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical" />
-            </HorizontalScrollView>
-
-            <!-- Compact WebView Controls -->
+            <!-- Dark Top Pill Strip with Pinned +/- AI Controls -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="#F8FAFC"
+                android:background="#0F172A"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp">
+
+                <HorizontalScrollView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/containerSlotButtons"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical" />
+                </HorizontalScrollView>
+
+                <Button
+                    android:id="@+id/btnRemoveAiQuick"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:backgroundTint="#334155"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="−"
+                    android:textColor="@color/white"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnAddAiQuick"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="4dp"
+                    android:backgroundTint="#10B981"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="+"
+                    android:textColor="@color/white"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Slim WebView Toolbar -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@color/surface_soft"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="5dp"
+                android:paddingBottom="5dp">
 
                 <Spinner
                     android:id="@+id/spinnerProvider"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
-                    android:layout_weight="1" />
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_input"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp" />
 
                 <Button
                     android:id="@+id/btnClearSlotSession"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="5dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
                     android:text="Đổi TK"
                     android:textAllCaps="false"
                     android:textSize="11sp"
-                    android:minWidth="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:backgroundTint="#DC2626" />
+                    android:backgroundTint="@color/danger" />
 
                 <Button
                     android:id="@+id/btnWebReload"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
                     android:layout_marginStart="4dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
                     android:text="Tải lại"
                     android:textAllCaps="false"
                     android:textSize="11sp"
-                    android:minWidth="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
                     android:backgroundTint="#475569" />
 
                 <Button
@@ -143,12 +192,15 @@
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
                     android:layout_marginStart="4dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
                     android:text="Lấy KQ"
                     android:textAllCaps="false"
                     android:textSize="11sp"
-                    android:minWidth="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
                     android:backgroundTint="@color/accent" />
             </LinearLayout>
 
@@ -164,7 +216,7 @@
                 android:layout_weight="1" />
         </LinearLayout>
 
-        <!-- TAB 1: STUDIO / COMMAND CENTER -->
+        <!-- TAB 1: STUDIO / STREAMLINED COMMAND CENTER -->
         <ScrollView
             android:id="@+id/panelStudio"
             android:layout_width="match_parent"
@@ -177,194 +229,212 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="14dp">
+                android:padding="12dp">
 
-                <!-- Card 1: Work Mode & Active Team -->
+                <!-- Unified Command Card: Mode + Team + Goal + Cycles + Run CTA -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="16dp"
-                    android:layout_marginBottom="12dp">
+                    android:padding="14dp"
+                    android:layout_marginBottom="10dp">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Chế độ chạy &amp; Đội hình AI"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-
+                    <!-- Mode Segmented Control -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
                         android:background="@drawable/bg_segment_track"
-                        android:padding="4dp"
+                        android:padding="3dp"
                         android:orientation="horizontal">
 
                         <Button
                             android:id="@+id/btnModeNew"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
+                            android:layout_height="38dp"
                             android:layout_weight="1"
-                            android:layout_marginEnd="3dp"
+                            android:layout_marginEnd="2dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
                             android:text="Dự án MỚI"
                             android:textAllCaps="false"
-                            android:textSize="13sp"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
 
                         <Button
                             android:id="@+id/btnModeContinue"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
+                            android:layout_height="38dp"
                             android:layout_weight="1"
-                            android:layout_marginStart="3dp"
+                            android:layout_marginStart="2dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
                             android:text="Dự án CÓ SẴN"
                             android:textAllCaps="false"
-                            android:textSize="13sp"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- Compact 1-Line Mode Hint -->
                     <TextView
                         android:id="@+id/tvModeDescription"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:lineSpacingExtra="2dp"
+                        android:layout_marginTop="7dp"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp"
+                        android:lineSpacingExtra="1dp" />
 
+                    <!-- Clickable Team Pill (Tap to jump to AI Hub) -->
                     <TextView
                         android:id="@+id/tvRoleAssignmentSummary"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="7dp"
                         android:background="@drawable/bg_pill_indigo"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:paddingTop="8dp"
-                        android:paddingBottom="8dp"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
+                        android:paddingTop="7dp"
+                        android:paddingBottom="7dp"
                         android:textColor="#3730A3"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
-                </LinearLayout>
 
-                <!-- Card 2: Master Goal & Pinned Rules -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="16dp"
-                    android:layout_marginBottom="12dp">
-
+                    <!-- Master Goal Input -->
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Yêu cầu tổng cho đội AI"
+                        android:layout_marginTop="12dp"
+                        android:text="Yêu cầu cho đội AI"
                         android:textColor="@color/text_primary"
-                        android:textSize="15sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <EditText
                         android:id="@+id/etMasterGoal"
                         android:layout_width="match_parent"
-                        android:layout_height="112dp"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_input"
-                        android:gravity="top|start"
-                        android:hint="Nhập việc muốn đội AI thiết kế, sửa lỗi hoặc nâng cấp..."
-                        android:inputType="textMultiLine"
-                        android:padding="12dp"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Luật thép dự án (ghim cố định mọi vòng — tùy chọn)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <EditText
-                        android:id="@+id/etProjectRules"
-                        android:layout_width="match_parent"
-                        android:layout_height="68dp"
+                        android:layout_height="104dp"
                         android:layout_marginTop="6dp"
                         android:background="@drawable/bg_input"
                         android:gravity="top|start"
-                        android:hint="VD: Giữ nguyên package/keystore, không xóa tab cũ, tăng version +1..."
+                        android:hint="Nhập ý tưởng phần mềm (ghi ngắn gọn cũng được, AI sẽ tự thiết kế, code &amp; tự sửa lỗi từ A–Z)..."
                         android:inputType="textMultiLine"
-                        android:padding="10dp"
+                        android:padding="11dp"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="13sp" />
 
-                    <!-- Quick Max Cycles & Continuous Evolution Toggle -->
+                    <!-- Compact Cycle Stepper + Collapsible Advanced Options Toggle -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_pill_indigo"
-                        android:orientation="vertical"
-                        android:padding="10dp">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                        <LinearLayout
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Số vòng:"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnCycleMinus"
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="8dp"
+                            android:backgroundTint="#E2E8F0"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="−"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <EditText
+                            android:id="@+id/etStudioMaxCycles"
+                            android:layout_width="44dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="4dp"
+                            android:layout_marginEnd="4dp"
+                            android:background="@drawable/bg_input"
+                            android:gravity="center"
+                            android:inputType="number"
+                            android:text="5"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnCyclePlus"
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:backgroundTint="#E2E8F0"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="+"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/tvToggleAdvanced"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_item_row"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:paddingTop="7dp"
+                            android:paddingBottom="7dp"
+                            android:text="⚙ Tùy chọn ▾"
+                            android:textColor="@color/primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Collapsible Advanced Drawer -->
+                    <LinearLayout
+                        android:id="@+id/layoutAdvancedOptions"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_item_row"
+                        android:orientation="vertical"
+                        android:padding="10dp"
+                        android:visibility="gone">
+
+                        <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:text="Lưu ý cố định (không bắt buộc)"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
 
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="Số vòng chạy (1–20):"
-                                android:textColor="#312E81"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnCycleMinus"
-                                android:layout_width="38dp"
-                                android:layout_height="36dp"
-                                android:backgroundTint="#E2E8F0"
-                                android:minWidth="0dp"
-                                android:padding="0dp"
-                                android:text="-"
-                                android:textColor="@color/text_primary"
-                                android:textSize="16sp"
-                                android:textStyle="bold" />
-
-                            <EditText
-                                android:id="@+id/etStudioMaxCycles"
-                                android:layout_width="52dp"
-                                android:layout_height="36dp"
-                                android:layout_marginStart="6dp"
-                                android:layout_marginEnd="6dp"
-                                android:background="@drawable/bg_input"
-                                android:gravity="center"
-                                android:inputType="number"
-                                android:text="5"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnCyclePlus"
-                                android:layout_width="38dp"
-                                android:layout_height="36dp"
-                                android:backgroundTint="#E2E8F0"
-                                android:minWidth="0dp"
-                                android:padding="0dp"
-                                android:text="+"
-                                android:textColor="@color/text_primary"
-                                android:textSize="16sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
+                        <EditText
+                            android:id="@+id/etProjectRules"
+                            android:layout_width="match_parent"
+                            android:layout_height="64dp"
+                            android:layout_marginTop="5dp"
+                            android:background="@drawable/bg_input"
+                            android:gravity="top|start"
+                            android:hint="VD: Chữ to dễ nhìn, giao diện tiếng Việt, không xóa chức năng cũ..."
+                            android:inputType="textMultiLine"
+                            android:padding="9dp"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
 
                         <CheckBox
                             android:id="@+id/cbRunFullCycles"
@@ -372,11 +442,12 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
                             android:checked="true"
-                            android:text="Chạy đủ số vòng (Hết lỗi → Tự nâng cấp → Soi lỗi tiếp)"
-                            android:textColor="#3730A3"
+                            android:text="Chạy đủ số vòng (Hết lỗi → Tự nâng cấp → Soi tiếp)"
+                            android:textColor="@color/text_primary"
                             android:textSize="11sp" />
                     </LinearLayout>
 
+                    <!-- Primary Action Row -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -389,7 +460,9 @@
                             android:layout_height="46dp"
                             android:layout_weight="1"
                             android:backgroundTint="@color/primary"
-                            android:text="Chạy Vòng lặp Đa-AI"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="▶  Chạy Vòng lặp Đa-AI"
                             android:textAllCaps="false"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -401,6 +474,8 @@
                             android:layout_marginStart="8dp"
                             android:backgroundTint="@color/danger"
                             android:enabled="false"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
                             android:paddingStart="16dp"
                             android:paddingEnd="16dp"
                             android:text="Dừng"
@@ -410,13 +485,13 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Card 3: Live Progress & Round Reports -->
+                <!-- Card 2: Live Progress & Round Cards -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -430,7 +505,7 @@
                             android:layout_weight="1"
                             android:text="Tiến trình trực tiếp"
                             android:textColor="@color/text_primary"
-                            android:textSize="15sp"
+                            android:textSize="14sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -438,13 +513,13 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_badge"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
                             android:paddingTop="4dp"
                             android:paddingBottom="4dp"
                             android:text="CHỜ LỆNH"
                             android:textColor="@color/primary"
-                            android:textSize="11sp"
+                            android:textSize="10sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
@@ -453,17 +528,18 @@
                         style="?android:attr/progressBarStyleHorizontal"
                         android:layout_width="match_parent"
                         android:layout_height="8dp"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:max="100"
-                        android:progress="0" />
+                        android:progress="0"
+                        android:progressDrawable="@drawable/bg_progress" />
 
                     <TextView
                         android:id="@+id/tvLiveStepDetail"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="7dp"
                         android:lineSpacingExtra="2dp"
-                        android:text="Chưa chạy. Nhập yêu cầu ở trên rồi bấm Chạy Vòng lặp Đa-AI."
+                        android:text="Sẵn sàng. Nhập yêu cầu ở trên rồi bấm Chạy Vòng lặp Đa-AI."
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -483,13 +559,13 @@
                         android:id="@+id/containerCycleCards"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:orientation="vertical" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
 
-        <!-- TAB 3: SAVED PROJECTS, ZIP HISTORY & DIAGNOSTIC LOGS -->
+        <!-- TAB 3: ARCHIVE & LOGS (3 Clean Sub-Tabs, Zero Nested ScrollViews) -->
         <LinearLayout
             android:id="@+id/panelLogs"
             android:layout_width="match_parent"
@@ -499,145 +575,178 @@
             android:padding="12dp"
             android:visibility="gone">
 
-            <!-- Saved Projects Card -->
+            <!-- 3-Segment Sub-Tab Switcher -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="12dp"
-                android:layout_marginBottom="10dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Dự án đã lưu (chạm xem báo cáo &amp; mở lại link AI)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:layout_marginBottom="6dp" />
-
-                <ScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="112dp">
-
-                    <LinearLayout
-                        android:id="@+id/containerSavedProjects"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical" />
-                </ScrollView>
-            </LinearLayout>
-
-            <!-- ZIP & Diff History Card -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="12dp"
-                android:layout_marginBottom="10dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Kho file ZIP &amp; Diff từng vòng"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:layout_marginBottom="6dp" />
-
-                <ScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="88dp">
-
-                    <LinearLayout
-                        android:id="@+id/containerZipHistory"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical" />
-                </ScrollView>
-            </LinearLayout>
-
-            <!-- Diagnostic Log Actions -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:background="@drawable/bg_segment_track"
+                android:padding="3dp"
                 android:orientation="horizontal"
-                android:layout_marginBottom="8dp">
+                android:layout_marginBottom="10dp">
 
                 <Button
-                    android:id="@+id/btnCopyLogs"
+                    android:id="@+id/btnSubTabProjects"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="36dp"
                     android:layout_weight="1"
-                    android:backgroundTint="@color/accent"
-                    android:text="Chép Log"
+                    android:layout_marginEnd="2dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Dự án"
                     android:textAllCaps="false"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <Button
-                    android:id="@+id/btnExportReport"
+                    android:id="@+id/btnSubTabFiles"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
-                    android:layout_weight="1.2"
-                    android:layout_marginStart="6dp"
-                    android:backgroundTint="@color/primary"
-                    android:text="Chia sẻ (.md)"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginEnd="2dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Kho file"
                     android:textAllCaps="false"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <Button
-                    android:id="@+id/btnClearLogs"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="6dp"
-                    android:backgroundTint="#64748B"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:text="Xóa"
+                    android:id="@+id/btnSubTabLogs"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="2dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Nhật ký"
                     android:textAllCaps="false"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Scrollable Diagnostic Console -->
+            <!-- Sub-Panel 1: Saved Projects (Full Height) -->
             <ScrollView
-                android:id="@+id/scrollLogs"
+                android:id="@+id/subPanelProjects"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <LinearLayout
+                    android:id="@+id/containerSavedProjects"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+
+            <!-- Sub-Panel 2: Generated ZIP & API Audit Files (Full Height) -->
+            <ScrollView
+                android:id="@+id/subPanelFiles"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_card"
-                android:padding="12dp">
+                android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/tvLogConsole"
+                <LinearLayout
+                    android:id="@+id/containerZipHistory"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:lineSpacingExtra="2dp"
-                    android:text="Chưa có nhật ký chạy."
-                    android:textColor="@color/text_primary"
-                    android:textSize="11sp" />
+                    android:orientation="vertical" />
             </ScrollView>
+
+            <!-- Sub-Panel 3: Diagnostic Console (Full Height Dark Terminal) -->
+            <LinearLayout
+                android:id="@+id/subPanelLogs"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginBottom="8dp">
+
+                    <Button
+                        android:id="@+id/btnCopyLogs"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:backgroundTint="@color/accent"
+                        android:text="Chép Log"
+                        android:textAllCaps="false"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnExportReport"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1.15"
+                        android:layout_marginStart="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:backgroundTint="@color/primary"
+                        android:text="Chia sẻ (.md)"
+                        android:textAllCaps="false"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnClearLogs"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:backgroundTint="#64748B"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="Xóa"
+                        android:textAllCaps="false"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <ScrollView
+                    android:id="@+id/scrollLogs"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_console"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:id="@+id/tvLogConsole"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="2dp"
+                        android:text="Chưa có nhật ký chạy."
+                        android:textColor="@color/console_text"
+                        android:textSize="11sp" />
+                </ScrollView>
+            </LinearLayout>
         </LinearLayout>
 
-        <!-- TAB 4: SETTINGS -->
+        <!-- TAB 4: SETTINGS (Cohesive, Compact 2-Column Grids) -->
         <ScrollView
             android:id="@+id/panelSettings"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/bg_page"
             android:clipToPadding="false"
-            android:padding="14dp"
+            android:padding="12dp"
             android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingBottom="16dp">
+                android:paddingBottom="12dp">
 
                 <!-- Card 1: Team Role Assignment & Loop Timing -->
                 <LinearLayout
@@ -645,44 +754,74 @@
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="16dp"
-                    android:layout_marginBottom="12dp">
+                    android:padding="14dp"
+                    android:layout_marginBottom="10dp">
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="1. Đội hình &amp; Nhịp vòng lặp"
                         android:textColor="@color/text_primary"
-                        android:textSize="15sp"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
-                    <TextView
+                    <!-- 2-Column Manager & Coder Picker -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:text="Tài khoản Tổng hợp &amp; Phân việc (Manager)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:orientation="horizontal">
 
-                    <Spinner
-                        android:id="@+id/spinnerManagerSlot"
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="5dp"
+                            android:orientation="vertical">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="Tài khoản Chuyên Lập trình (Coder)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Tổng hợp (Manager)"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
 
-                    <Spinner
-                        android:id="@+id/spinnerCoderSlot"
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp" />
+                            <Spinner
+                                android:id="@+id/spinnerManagerSlot"
+                                android:layout_width="match_parent"
+                                android:layout_height="40dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_input"
+                                android:paddingStart="6dp"
+                                android:paddingEnd="6dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginStart="5dp"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Lập trình (Coder)"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <Spinner
+                                android:id="@+id/spinnerCoderSlot"
+                                android:layout_width="match_parent"
+                                android:layout_height="40dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_input"
+                                android:paddingStart="6dp"
+                                android:paddingEnd="6dp" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/tvSettingsRolePreview"
@@ -690,34 +829,35 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_pill_indigo"
-                        android:padding="10dp"
+                        android:padding="9dp"
                         android:textColor="#3730A3"
                         android:textSize="11sp" />
 
+                    <!-- 2-Column Max Cycles & Stable Seconds -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:orientation="horizontal">
 
                         <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:layout_marginEnd="6dp"
+                            android:layout_marginEnd="5dp"
                             android:orientation="vertical">
 
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="Số vòng tối đa (1-20)"
+                                android:text="Số vòng tối đa (1–20)"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11sp" />
 
                             <EditText
                                 android:id="@+id/etMaxCycles"
                                 android:layout_width="match_parent"
-                                android:layout_height="42dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input"
                                 android:paddingStart="10dp"
@@ -731,7 +871,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:layout_marginStart="6dp"
+                            android:layout_marginStart="5dp"
                             android:orientation="vertical">
 
                             <TextView
@@ -744,7 +884,7 @@
                             <EditText
                                 android:id="@+id/etStableSeconds"
                                 android:layout_width="match_parent"
-                                android:layout_height="42dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input"
                                 android:paddingStart="10dp"
@@ -758,8 +898,10 @@
                     <Button
                         android:id="@+id/btnSaveGeneralSettings"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
-                        android:layout_marginTop="12dp"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="10dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
                         android:backgroundTint="@color/primary"
                         android:text="Lưu cấu hình chung"
                         android:textAllCaps="false"
@@ -773,30 +915,25 @@
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="16dp"
-                    android:layout_marginBottom="12dp">
+                    android:padding="14dp"
+                    android:layout_marginBottom="10dp">
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="2. Cấu hình mặc định từng AI"
                         android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Chọn tài khoản AI"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <Spinner
                         android:id="@+id/spinnerConfigSlot"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp" />
+                        android:layout_height="40dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_input"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp" />
 
                     <TextView
                         android:layout_width="match_parent"
@@ -804,12 +941,12 @@
                         android:layout_marginTop="8dp"
                         android:text="URL web AI hoặc link Gem riêng"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <EditText
                         android:id="@+id/etSlotUrl"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
+                        android:layout_height="40dp"
                         android:layout_marginTop="4dp"
                         android:background="@drawable/bg_input"
                         android:paddingStart="10dp"
@@ -818,31 +955,61 @@
                         android:inputType="textUri"
                         android:textSize="12sp" />
 
-                    <TextView
+                    <!-- 2-Column Model & Web Mode -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Model Gemini tự chọn (Neon / Helium / Argon / Carbon)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:orientation="horizontal">
 
-                    <Spinner
-                        android:id="@+id/spinnerSlotModel"
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="5dp"
+                            android:orientation="vertical">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="Chế độ tương tác web (Chat / Giao nhiệm vụ / Canvas)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Model Gemini"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp" />
 
-                    <Spinner
-                        android:id="@+id/spinnerSlotWebMode"
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp" />
+                            <Spinner
+                                android:id="@+id/spinnerSlotModel"
+                                android:layout_width="match_parent"
+                                android:layout_height="40dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_input"
+                                android:paddingStart="6dp"
+                                android:paddingEnd="6dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginStart="5dp"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Chế độ web"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp" />
+
+                            <Spinner
+                                android:id="@+id/spinnerSlotWebMode"
+                                android:layout_width="match_parent"
+                                android:layout_height="40dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_input"
+                                android:paddingStart="6dp"
+                                android:paddingEnd="6dp" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <TextView
                         android:layout_width="match_parent"
@@ -850,25 +1017,29 @@
                         android:layout_marginTop="8dp"
                         android:text="Phong cách trả lời mặc định"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <Spinner
                         android:id="@+id/spinnerSlotStyle"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp" />
+                        android:layout_height="40dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_input"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Chỉ dẫn riêng cho tài khoản này (tùy chọn)"
+                        android:text="Chỉ dẫn riêng (tùy chọn)"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <EditText
                         android:id="@+id/etSlotCustomNote"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="40dp"
                         android:layout_marginTop="4dp"
                         android:background="@drawable/bg_input"
                         android:paddingStart="10dp"
@@ -879,8 +1050,10 @@
                     <Button
                         android:id="@+id/btnSaveSlotConfig"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
-                        android:layout_marginTop="12dp"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="10dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
                         android:backgroundTint="@color/accent"
                         android:text="Lưu &amp; Áp dụng cho tài khoản này"
                         android:textAllCaps="false"
@@ -888,30 +1061,43 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Card 3: System, Background Run & Auto-Updater -->
+                <!-- Card 3: System & Auto-Updater -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="3. Hệ thống &amp; Tự động cập nhật"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
 
-                    <TextView
-                        android:id="@+id/tvCurrentAppVersion"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="Phiên bản hiện tại: v1.0.19"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="3. Hệ thống &amp; Cập nhật"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvCurrentAppVersion"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_badge"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:paddingTop="3dp"
+                            android:paddingBottom="3dp"
+                            android:text="v1.0.23"
+                            android:textColor="@color/primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
 
                     <CheckBox
                         android:id="@+id/cbAutoUpdate"
@@ -927,32 +1113,45 @@
                         android:id="@+id/tvUpdateStatus"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
+                        android:layout_marginTop="2dp"
                         android:text="Trạng thái: Sẵn sàng kiểm tra."
                         android:textColor="@color/primary"
                         android:textSize="11sp" />
 
-                    <Button
-                        android:id="@+id/btnBatteryExempt"
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:backgroundTint="@color/accent"
-                        android:text="Cho phép chạy nền khi khóa màn hình"
-                        android:textAllCaps="false"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:orientation="horizontal">
 
-                    <Button
-                        android:id="@+id/btnCheckUpdateNow"
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp"
-                        android:layout_marginTop="8dp"
-                        android:backgroundTint="@color/primary"
-                        android:text="Kiểm tra &amp; Cập nhật ngay"
-                        android:textAllCaps="false"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        <Button
+                            android:id="@+id/btnBatteryExempt"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="5dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:backgroundTint="@color/accent"
+                            android:text="Chạy nền (Pin)"
+                            android:textAllCaps="false"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnCheckUpdateNow"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1.15"
+                            android:layout_marginStart="5dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:backgroundTint="@color/primary"
+                            android:text="Cập nhật ngay"
+                            android:textAllCaps="false"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
@@ -964,12 +1163,17 @@
         android:layout_height="1dp"
         android:background="@color/border_subtle" />
 
-    <!-- Modern Clean Bottom Navigation Bar -->
+    <!-- Modern Clean Bottom Navigation Bar with Pill Active State -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="58dp"
+        android:layout_height="60dp"
         android:background="@color/white"
         android:elevation="8dp"
+        android:gravity="center_vertical"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp"
         android:orientation="horizontal">
 
         <Button
@@ -978,10 +1182,13 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Điều phối"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="2dp"
+            android:text="⚡\nĐiều phối"
             android:textAllCaps="false"
             android:textColor="@color/primary"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <Button
@@ -990,10 +1197,13 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Các AI (3)"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="2dp"
+            android:text="🤖\nCác AI (3)"
             android:textAllCaps="false"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/tabLogs"
@@ -1001,10 +1211,13 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Tiến trình"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="2dp"
+            android:text="📁\nKho &amp; Log"
             android:textAllCaps="false"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/tabSettings"
@@ -1012,9 +1225,12 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Cài đặt"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="2dp"
+            android:text="⚙️\nCài đặt"
             android:textAllCaps="false"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

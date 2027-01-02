@@ -4,18 +4,20 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
-import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.content.Intent
-import android.os.Environment
-import android.provider.MediaStore
-import android.net.Uri
-import android.os.PowerManager
-import android.provider.Settings
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.PowerManager
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
@@ -51,9 +53,9 @@ import com.dnt.aiorchestrator.storage.PrefsManager
 import com.dnt.aiorchestrator.storage.ProjectStore
 import com.dnt.aiorchestrator.updater.AppUpdateManager
 import com.dnt.aiorchestrator.web.AiWebBridge
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -72,10 +74,12 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     private var activeWebSlot: AiSlot = AiSlot.SLOT_1
     private var editingConfigSlot: AiSlot = AiSlot.SLOT_1
+    private var activeArchiveSubTab: Int = 0
+    private var advancedExpanded: Boolean = false
     private var pipelineJob: Job? = null
     private val logBuilder = StringBuilder()
 
-    // Panels & Tabs
+    // Panels & Bottom Tabs
     private lateinit var panelStudio: ScrollView
     private lateinit var panelWebViews: LinearLayout
     private lateinit var panelLogs: LinearLayout
@@ -88,12 +92,15 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     // Header & Studio views
     private lateinit var tvHeaderStatus: TextView
+    private lateinit var tvVersionBadge: TextView
     private lateinit var btnModeNew: Button
     private lateinit var btnModeContinue: Button
     private lateinit var tvModeDescription: TextView
     private lateinit var tvRoleAssignmentSummary: TextView
     private lateinit var etMasterGoal: EditText
     private lateinit var etProjectRules: EditText
+    private lateinit var tvToggleAdvanced: TextView
+    private lateinit var layoutAdvancedOptions: LinearLayout
     private lateinit var btnCycleMinus: Button
     private lateinit var etStudioMaxCycles: EditText
     private lateinit var btnCyclePlus: Button
@@ -108,10 +115,18 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     // WebViews Hub
     private lateinit var containerSlotButtons: LinearLayout
+    private lateinit var btnAddAiQuick: Button
+    private lateinit var btnRemoveAiQuick: Button
     private lateinit var frameWebViewPool: FrameLayout
     private lateinit var spinnerProvider: Spinner
 
-    // Logs & Saved Projects
+    // Archive & Logs Sub-Tabs
+    private lateinit var btnSubTabProjects: Button
+    private lateinit var btnSubTabFiles: Button
+    private lateinit var btnSubTabLogs: Button
+    private lateinit var subPanelProjects: ScrollView
+    private lateinit var subPanelFiles: ScrollView
+    private lateinit var subPanelLogs: LinearLayout
     private lateinit var containerSavedProjects: LinearLayout
     private lateinit var containerZipHistory: LinearLayout
     private lateinit var tvLogConsole: TextView
@@ -139,6 +154,8 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private var ignoreProviderSpinner = false
     private var ignoreRoleSpinners = false
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -159,6 +176,8 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         updateWorkModeUi()
         renderSlotButtons()
         renderSavedProjects()
+        renderZipHistory()
+        switchArchiveSubTab(0)
         bindClickListeners()
         requestNotificationPermissionIfNeeded()
 
@@ -179,17 +198,24 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         tabSettings = findViewById(R.id.tabSettings)
 
         tvHeaderStatus = findViewById(R.id.tvHeaderStatus)
+        tvVersionBadge = findViewById(R.id.tvVersionBadge)
         btnModeNew = findViewById(R.id.btnModeNew)
         btnModeContinue = findViewById(R.id.btnModeContinue)
         tvModeDescription = findViewById(R.id.tvModeDescription)
         tvRoleAssignmentSummary = findViewById(R.id.tvRoleAssignmentSummary)
         etMasterGoal = findViewById(R.id.etMasterGoal)
         etProjectRules = findViewById(R.id.etProjectRules)
+        tvToggleAdvanced = findViewById(R.id.tvToggleAdvanced)
+        layoutAdvancedOptions = findViewById(R.id.layoutAdvancedOptions)
         btnCycleMinus = findViewById(R.id.btnCycleMinus)
         etStudioMaxCycles = findViewById(R.id.etStudioMaxCycles)
         btnCyclePlus = findViewById(R.id.btnCyclePlus)
         cbRunFullCycles = findViewById(R.id.cbRunFullCycles)
+
         etProjectRules.setText(prefs.lastProjectRules)
+        if (prefs.lastProjectRules.isNotBlank()) {
+            setAdvancedDrawerExpanded(true)
+        }
         etProjectRules.setOnTouchListener { v, event ->
             v.parent?.requestDisallowInterceptTouchEvent(true)
             if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) {
@@ -204,6 +230,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             }
             false
         }
+
         btnStartAuto = findViewById(R.id.btnStartAuto)
         btnStopAuto = findViewById(R.id.btnStopAuto)
         tvPhaseBadge = findViewById(R.id.tvPhaseBadge)
@@ -213,9 +240,17 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         containerCycleCards = findViewById(R.id.containerCycleCards)
 
         containerSlotButtons = findViewById(R.id.containerSlotButtons)
+        btnAddAiQuick = findViewById(R.id.btnAddAiQuick)
+        btnRemoveAiQuick = findViewById(R.id.btnRemoveAiQuick)
         frameWebViewPool = findViewById(R.id.frameWebViewPool)
         spinnerProvider = findViewById(R.id.spinnerProvider)
 
+        btnSubTabProjects = findViewById(R.id.btnSubTabProjects)
+        btnSubTabFiles = findViewById(R.id.btnSubTabFiles)
+        btnSubTabLogs = findViewById(R.id.btnSubTabLogs)
+        subPanelProjects = findViewById(R.id.subPanelProjects)
+        subPanelFiles = findViewById(R.id.subPanelFiles)
+        subPanelLogs = findViewById(R.id.subPanelLogs)
         containerSavedProjects = findViewById(R.id.containerSavedProjects)
         containerZipHistory = findViewById(R.id.containerZipHistory)
         tvLogConsole = findViewById(R.id.tvLogConsole)
@@ -239,6 +274,12 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         btnCheckUpdateNow = findViewById(R.id.btnCheckUpdateNow)
     }
 
+    private fun setAdvancedDrawerExpanded(expanded: Boolean) {
+        advancedExpanded = expanded
+        layoutAdvancedOptions.visibility = if (expanded) View.VISIBLE else View.GONE
+        tvToggleAdvanced.text = if (expanded) "⚙ Tùy chọn ▴" else "⚙ Tùy chọn ▾"
+    }
+
     private fun setupWebViewPool() {
         val slots = prefs.getActiveSlots()
         for (slot in slots) {
@@ -252,98 +293,57 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 frameWebViewPool.addView(wv)
             }
         }
-        tabWebViews.text = "Các AI (${slots.size})"
+        tabWebViews.text = "🤖\nCác AI (${slots.size})"
+    }
+
+    private fun makePillDrawable(fillColor: Int, strokeColor: Int = Color.TRANSPARENT, radiusDp: Int = 16): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(fillColor)
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(1), strokeColor)
+            }
+        }
     }
 
     private fun renderSlotButtons() {
         containerSlotButtons.removeAllViews()
         val slots = prefs.getActiveSlots()
         val activeBg = ContextCompat.getColor(this, R.color.primary)
-        val idleBg = Color.parseColor("#CBD5E1")
+        val idleBg = Color.parseColor("#1E293B")
+        val activeStroke = Color.parseColor("#818CF8")
+        val idleStroke = Color.parseColor("#334155")
 
         for (slot in slots) {
             val isSelected = slot == activeWebSlot
-            val btn = Button(this).apply {
+            val pill = TextView(this).apply {
                 text = prefs.getRoleDisplayName(slot)
-                isAllCaps = false
                 textSize = 11f
-                setPadding(22, 4, 22, 4)
-                minWidth = 0
-                minimumWidth = 0
-                setBackgroundColor(if (isSelected) activeBg else idleBg)
-                setTextColor(if (isSelected) Color.WHITE else Color.parseColor("#1E293B"))
+                gravity = Gravity.CENTER
+                setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = makePillDrawable(
+                    fillColor = if (isSelected) activeBg else idleBg,
+                    strokeColor = if (isSelected) activeStroke else idleStroke,
+                    radiusDp = 16
+                )
+                setTextColor(if (isSelected) Color.WHITE else Color.parseColor("#CBD5E1"))
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                    96
+                    dp(32)
                 )
-                lp.marginEnd = 10
+                lp.marginEnd = dp(6)
                 layoutParams = lp
                 setOnClickListener { selectWebSlot(slot) }
             }
-            containerSlotButtons.addView(btn)
+            containerSlotButtons.addView(pill)
         }
 
-        if (prefs.activeSlotCount < AiSlot.entries.size) {
-            val addBtn = Button(this).apply {
-                text = "+ Thêm AI (${prefs.activeSlotCount}/${AiSlot.entries.size})"
-                isAllCaps = false
-                textSize = 11f
-                setPadding(22, 4, 22, 4)
-                minWidth = 0
-                minimumWidth = 0
-                setBackgroundColor(Color.parseColor("#10B981"))
-                setTextColor(Color.WHITE)
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    96
-                )
-                lp.marginEnd = 8
-                layoutParams = lp
-                setOnClickListener {
-                    prefs.activeSlotCount = prefs.activeSlotCount + 1
-                    setupWebViewPool()
-                    val newSlot = prefs.getActiveSlots().last()
-                    selectWebSlot(newSlot)
-                    updateWorkModeUi()
-                    toast("Đã thêm ${newSlot.shortLabel} (tổng ${prefs.activeSlotCount} AI • ${prefs.getSpecialistSlots().size} Chuyên gia)!")
-                }
-            }
-            containerSlotButtons.addView(addBtn)
-        }
-
-        if (prefs.activeSlotCount > 3) {
-            val removeBtn = Button(this).apply {
-                text = "- Bớt 1 AI"
-                isAllCaps = false
-                textSize = 11f
-                setPadding(18, 4, 18, 4)
-                minWidth = 0
-                minimumWidth = 0
-                setBackgroundColor(Color.parseColor("#64748B"))
-                setTextColor(Color.WHITE)
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    96
-                )
-                layoutParams = lp
-                setOnClickListener {
-                    val lastSlot = prefs.getActiveSlots().last()
-                    prefs.activeSlotCount = prefs.activeSlotCount - 1
-                    webBridge.removeSlotWebView(lastSlot)?.let { wv ->
-                        frameWebViewPool.removeView(wv)
-                        wv.destroy()
-                    }
-                    if (activeWebSlot == lastSlot) {
-                        activeWebSlot = AiSlot.SLOT_1
-                    }
-                    tabWebViews.text = "Các AI (${prefs.activeSlotCount})"
-                    selectWebSlot(activeWebSlot)
-                    updateWorkModeUi()
-                    toast("Đã giảm xuống ${prefs.activeSlotCount} AI để giải phóng RAM.")
-                }
-            }
-            containerSlotButtons.addView(removeBtn)
-        }
+        btnAddAiQuick.isEnabled = prefs.activeSlotCount < AiSlot.entries.size
+        btnAddAiQuick.alpha = if (btnAddAiQuick.isEnabled) 1f else 0.4f
+        btnRemoveAiQuick.isEnabled = prefs.activeSlotCount > 3
+        btnRemoveAiQuick.alpha = if (btnRemoveAiQuick.isEnabled) 1f else 0.4f
     }
 
     private fun setupProviderSpinner() {
@@ -368,7 +368,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     }
 
     private fun setupRoleSpinners() {
-        val labels = listOf("Tài khoản 1 (TK 1)", "Tài khoản 2 (TK 2)", "Tài khoản 3 (TK 3)")
+        val labels = listOf("TK 1", "TK 2", "TK 3")
         val adapter1 = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
         adapter1.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerManagerSlot.adapter = adapter1
@@ -384,6 +384,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 syncRoleSpinnersFromPrefs()
                 updateWorkModeUi()
                 renderSlotButtons()
+                refreshConfigSlotSpinnerLabels()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -396,6 +397,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 syncRoleSpinnersFromPrefs()
                 updateWorkModeUi()
                 renderSlotButtons()
+                refreshConfigSlotSpinnerLabels()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -403,10 +405,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     }
 
     private fun setupPerSlotConfigSpinners() {
-        val slotLabels = AiSlot.entries.map { prefs.getRoleDisplayName(it) }
-        val slotAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, slotLabels)
-        slotAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        spinnerConfigSlot.adapter = slotAdapter
+        refreshConfigSlotSpinnerLabels()
 
         val styleLabels = SlotWorkStyle.entries.map { it.labelVi }
         val styleAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, styleLabels)
@@ -433,6 +432,15 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
     }
 
+    private fun refreshConfigSlotSpinnerLabels() {
+        val currentIdx = editingConfigSlot.index.coerceIn(0, AiSlot.entries.lastIndex)
+        val slotLabels = AiSlot.entries.map { prefs.getRoleDisplayName(it) }
+        val slotAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, slotLabels)
+        slotAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerConfigSlot.adapter = slotAdapter
+        spinnerConfigSlot.setSelection(currentIdx)
+    }
+
     private fun loadPerSlotConfigIntoUi(slot: AiSlot) {
         val cfg = prefs.getSlotConfig(slot)
         etSlotUrl.setText(cfg.url)
@@ -454,9 +462,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         val coder = prefs.getCoderSlot().shortLabel
         val specs = prefs.getSpecialistSlots()
         val specNames = specs.joinToString(", ") { it.shortLabel }
-        val line = "$mgr = Tổng hợp  •  $coder = Chuyên Code  •  ${specs.size} Chuyên gia ($specNames)"
-        tvRoleAssignmentSummary.text = line
-        tvSettingsRolePreview.text = "Đội hình (${prefs.activeSlotCount} TK): $mgr tự quyết định gọi 0..${specs.size} Chuyên gia ($specNames) tùy độ khó từng vòng, tổng hợp giao $coder và lặp lại đến khi xong."
+        tvRoleAssignmentSummary.text = "Đội hình ${prefs.activeSlotCount} AI: $mgr Tổng hợp • $coder Code • ${specs.size} Chuyên gia  ›"
+        tvSettingsRolePreview.text = "Đội hình (${prefs.activeSlotCount} TK): $mgr điều phối 0..${specs.size} Chuyên gia ($specNames), tổng hợp giao $coder và lặp tự động."
+        if (pipelineJob?.isActive != true) {
+            tvHeaderStatus.text = "● Sẵn sàng • ${prefs.activeSlotCount} AI (${specs.size} Chuyên gia)"
+        }
     }
 
     private fun updateWorkModeUi() {
@@ -470,20 +480,15 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         btnModeContinue.backgroundTintList = ColorStateList.valueOf(if (!isNew) activeBg else idleBg)
         btnModeContinue.setTextColor(if (!isNew) Color.WHITE else Color.parseColor("#334155"))
 
-        val mgr = prefs.getManagerSlot().shortLabel
         val coder = prefs.getCoderSlot().shortLabel
         if (isNew) {
-            tvModeDescription.text =
-                "• Tự mở New Chat sạch & áp chế độ mặc định trên cả ${prefs.activeSlotCount} tài khoản.\n" +
-                    "• $mgr chia việc song song cho đội Chuyên gia → tổng hợp giao $coder → lặp đến khi xong."
+            tvModeDescription.text = "Mở New Chat sạch trên cả ${prefs.activeSlotCount} AI và tự xây dựng dự án mới từ đầu."
         } else {
-            tvModeDescription.text =
-                "• Giữ nguyên link chat cũ đang mở trên TẤT CẢ các AI có sẵn (chỉ mở mới ở ô trống).\n" +
-                    "• Tự hỏi $coder tóm tắt hiện trạng → $mgr điều phối đội Chuyên gia → tổng hợp giao $coder làm tiếp liền mạch."
+            tvModeDescription.text = "Giữ nguyên các tab chat đang mở, hỏi $coder tóm tắt hiện trạng rồi làm tiếp liền mạch."
         }
         val curVer = updateManager.getCurrentVersionName()
-        findViewById<TextView>(R.id.tvVersionBadge).text = "v$curVer"
-        tvCurrentAppVersion.text = "Phiên bản hiện tại: v$curVer"
+        tvVersionBadge.text = "v$curVer"
+        tvCurrentAppVersion.text = "v$curVer"
         cbAutoUpdate.isChecked = prefs.autoUpdateEnabled
         updateRoleSummaries()
     }
@@ -503,6 +508,23 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         etMaxCycles.setText(v.toString())
     }
 
+    private fun switchArchiveSubTab(index: Int) {
+        activeArchiveSubTab = index
+        subPanelProjects.visibility = if (index == 0) View.VISIBLE else View.GONE
+        subPanelFiles.visibility = if (index == 1) View.VISIBLE else View.GONE
+        subPanelLogs.visibility = if (index == 2) View.VISIBLE else View.GONE
+
+        val activeBg = ContextCompat.getColor(this, R.color.primary)
+        val idleBg = Color.parseColor("#E2E8F0")
+        val idleText = Color.parseColor("#334155")
+        val buttons = listOf(btnSubTabProjects, btnSubTabFiles, btnSubTabLogs)
+        buttons.forEachIndexed { idx, btn ->
+            val selected = idx == index
+            btn.backgroundTintList = ColorStateList.valueOf(if (selected) activeBg else idleBg)
+            btn.setTextColor(if (selected) Color.WHITE else idleText)
+        }
+    }
+
     private fun bindClickListeners() {
         tabStudio.setOnClickListener { switchTab(0) }
         tabWebViews.setOnClickListener { switchTab(1) }
@@ -513,6 +535,17 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
         tabSettings.setOnClickListener { switchTab(3) }
 
+        tvVersionBadge.setOnClickListener {
+            switchTab(3)
+            checkAndDownloadUpdate(isManual = true)
+        }
+
+        tvRoleAssignmentSummary.setOnClickListener { switchTab(1) }
+
+        tvToggleAdvanced.setOnClickListener {
+            setAdvancedDrawerExpanded(!advancedExpanded)
+        }
+
         btnModeNew.setOnClickListener {
             prefs.workMode = WorkMode.NEW_PROJECT
             updateWorkModeUi()
@@ -520,6 +553,35 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         btnModeContinue.setOnClickListener {
             prefs.workMode = WorkMode.CONTINUE_EXISTING
             updateWorkModeUi()
+        }
+
+        btnAddAiQuick.setOnClickListener {
+            if (prefs.activeSlotCount >= AiSlot.entries.size) return@setOnClickListener
+            prefs.activeSlotCount = prefs.activeSlotCount + 1
+            setupWebViewPool()
+            val newSlot = prefs.getActiveSlots().last()
+            selectWebSlot(newSlot)
+            updateWorkModeUi()
+            refreshConfigSlotSpinnerLabels()
+            toast("Đã thêm ${newSlot.shortLabel} (tổng ${prefs.activeSlotCount} AI • ${prefs.getSpecialistSlots().size} Chuyên gia)!")
+        }
+
+        btnRemoveAiQuick.setOnClickListener {
+            if (prefs.activeSlotCount <= 3) return@setOnClickListener
+            val lastSlot = prefs.getActiveSlots().last()
+            prefs.activeSlotCount = prefs.activeSlotCount - 1
+            webBridge.removeSlotWebView(lastSlot)?.let { wv ->
+                frameWebViewPool.removeView(wv)
+                wv.destroy()
+            }
+            if (activeWebSlot == lastSlot) {
+                activeWebSlot = AiSlot.SLOT_1
+            }
+            tabWebViews.text = "🤖\nCác AI (${prefs.activeSlotCount})"
+            selectWebSlot(activeWebSlot)
+            updateWorkModeUi()
+            refreshConfigSlotSpinnerLabels()
+            toast("Đã giảm xuống ${prefs.activeSlotCount} AI để giải phóng RAM.")
         }
 
         findViewById<Button>(R.id.btnClearSlotSession).setOnClickListener {
@@ -548,6 +610,19 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
         btnStartAuto.setOnClickListener { startAutonomousRun() }
         btnStopAuto.setOnClickListener { stopAutonomousRun() }
+
+        btnSubTabProjects.setOnClickListener {
+            renderSavedProjects()
+            switchArchiveSubTab(0)
+        }
+        btnSubTabFiles.setOnClickListener {
+            renderZipHistory()
+            switchArchiveSubTab(1)
+        }
+        btnSubTabLogs.setOnClickListener {
+            switchArchiveSubTab(2)
+            scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+        }
 
         findViewById<Button>(R.id.btnCopyLogs).setOnClickListener { copyDiagnosticLogsToClipboard() }
         findViewById<Button>(R.id.btnExportReport).setOnClickListener { exportAndShareReport() }
@@ -684,11 +759,17 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
 
         val primaryColor = ContextCompat.getColor(this, R.color.primary)
-        val mutedColor = ContextCompat.getColor(this, R.color.text_secondary)
+        val mutedColor = ContextCompat.getColor(this, R.color.text_muted)
         val tabs = listOf(tabStudio, tabWebViews, tabLogs, tabSettings)
         tabs.forEachIndexed { idx, btn ->
-            btn.setTextColor(if (idx == index) primaryColor else mutedColor)
-            btn.setTypeface(null, if (idx == index) Typeface.BOLD else Typeface.NORMAL)
+            val selected = idx == index
+            btn.setTextColor(if (selected) primaryColor else mutedColor)
+            btn.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            if (selected) {
+                btn.setBackgroundResource(R.drawable.bg_tab_active)
+            } else {
+                btn.setBackgroundColor(Color.TRANSPARENT)
+            }
         }
     }
 
@@ -745,19 +826,31 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         btnStartAuto.isEnabled = true
         btnStopAuto.isEnabled = false
         OrchestratorForegroundService.stop(this)
-        tvPhaseBadge.text = "ĐÃ DỪNG"
+        updatePhaseBadgeStyle("ĐÃ DỪNG", Color.parseColor("#DC2626"), Color.parseColor("#FEF2F2"))
         tvLiveStepDetail.text = "Đã dừng vòng lặp điều phối theo yêu cầu."
+        tvHeaderStatus.text = "● Đã dừng • ${prefs.activeSlotCount} AI"
         onLog("--- ĐÃ DỪNG VÒNG LẶP ---")
+    }
+
+    private fun updatePhaseBadgeStyle(label: String, textColor: Int, bgColor: Int) {
+        tvPhaseBadge.text = label
+        tvPhaseBadge.setTextColor(textColor)
+        tvPhaseBadge.background = makePillDrawable(fillColor = bgColor, radiusDp = 12)
     }
 
     private fun renderSavedProjects() {
         containerSavedProjects.removeAllViews()
         val list = projectStore.getAll()
+        btnSubTabProjects.text = "Dự án (${list.size})"
+
         if (list.isEmpty()) {
             val emptyTv = TextView(this).apply {
-                text = "Chưa có dự án nào được lưu. Tiến trình sẽ tự động lưu lại ngay khi bạn bấm chạy."
+                text = "Chưa có dự án nào được lưu.\nTiến trình sẽ tự động lưu lại ngay khi bạn bấm Chạy Vòng lặp Đa-AI."
                 textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(28), dp(16), dp(28))
                 setTextColor(Color.parseColor("#64748B"))
+                setBackgroundResource(R.drawable.bg_card)
             }
             containerSavedProjects.addView(emptyTv)
             return
@@ -766,13 +859,13 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         for (p in list) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#F8FAFC"))
-                setPadding(18, 12, 18, 12)
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                lp.bottomMargin = 10
+                lp.bottomMargin = dp(8)
                 layoutParams = lp
                 setOnClickListener {
                     val detailMsg = buildString {
@@ -796,7 +889,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                         .setMessage(detailMsg)
                         .setPositiveButton("Tiếp tục & Mở lại link AI") { _, _ ->
                             etMasterGoal.setText(p.masterGoal)
-                            if (p.projectRules.isNotBlank()) etProjectRules.setText(p.projectRules)
+                            if (p.projectRules.isNotBlank()) {
+                                etProjectRules.setText(p.projectRules)
+                                setAdvancedDrawerExpanded(true)
+                            }
                             prefs.workMode = WorkMode.CONTINUE_EXISTING
                             var restoredCount = 0
                             for ((slotName, savedUrl) in p.slotChatUrls) {
@@ -818,17 +914,40 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                         .show()
                 }
             }
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
             val tvTop = TextView(this).apply {
-                text = "${p.title}  •  [${p.status}]"
-                textSize = 12f
+                text = p.title
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#0F172A"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
+            val isDone = p.status.contains("HOÀN", ignoreCase = true) || p.status.contains("XONG", ignoreCase = true)
+            val tvBadge = TextView(this).apply {
+                text = p.status
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                setTextColor(if (isDone) Color.parseColor("#059669") else Color.parseColor("#4F46E5"))
+                background = makePillDrawable(
+                    fillColor = if (isDone) Color.parseColor("#ECFDF5") else Color.parseColor("#EEF2FF"),
+                    radiusDp = 10
+                )
+            }
+            topRow.addView(tvTop)
+            topRow.addView(tvBadge)
+
             val tvSub = TextView(this).apply {
-                text = "${p.modeName} • ${p.cyclesCompleted} vòng • ${p.slotChatUrls.size} link AI • ${p.updatedAt} (chạm xem/tiếp tục)"
+                text = "${p.modeName} • ${p.cyclesCompleted} vòng • ${p.slotChatUrls.size} link AI • ${p.updatedAt}"
                 textSize = 11f
-                setTextColor(Color.parseColor("#4F46E5"))
+                setPadding(0, dp(4), 0, 0)
+                setTextColor(Color.parseColor("#475569"))
             }
-            row.addView(tvTop)
+            row.addView(topRow)
             row.addView(tvSub)
             containerSavedProjects.addView(row)
         }
@@ -837,29 +956,37 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private fun renderZipHistory() {
         containerZipHistory.removeAllViews()
         val files = webBridge.listSessionZipFiles()
+        btnSubTabFiles.text = "Kho file (${files.size})"
+
         if (files.isEmpty()) {
             val emptyTv = TextView(this).apply {
-                text = "Chưa có file ZIP/Diff nào được thu tự động."
-                textSize = 11f
+                text = "Chưa có file ZIP hoặc báo cáo soi lỗi nào được thu tự động."
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(28), dp(16), dp(28))
                 setTextColor(Color.parseColor("#64748B"))
+                setBackgroundResource(R.drawable.bg_card)
             }
             containerZipHistory.addView(emptyTv)
             return
         }
+
         val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
         for (f in files) {
-            val tv = TextView(this).apply {
-                val kb = (f.length() / 1024).coerceAtLeast(1)
-                text = "${f.name}  (${kb} KB • ${fmt.format(Date(f.lastModified()))})"
-                textSize = 11f
-                setPadding(12, 10, 12, 10)
-                setBackgroundColor(Color.parseColor("#F1F5F9"))
-                setTextColor(Color.parseColor("#0F172A"))
+            val kb = (f.length() / 1024).coerceAtLeast(1)
+            val isZip = f.name.endsWith(".zip", ignoreCase = true)
+            val isAudit = f.name.startsWith("api_audit", ignoreCase = true)
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                lp.bottomMargin = 6
+                lp.bottomMargin = dp(8)
                 layoutParams = lp
                 setOnClickListener {
                     AlertDialog.Builder(this@MainActivity)
@@ -877,7 +1004,57 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                         .show()
                 }
             }
-            containerZipHistory.addView(tv)
+
+            val badgeText = when {
+                isZip -> "ZIP"
+                isAudit -> "API"
+                else -> "DIFF"
+            }
+            val badgeBg = when {
+                isZip -> Color.parseColor("#EEF2FF")
+                isAudit -> Color.parseColor("#FEF3C7")
+                else -> Color.parseColor("#ECFDF5")
+            }
+            val badgeFg = when {
+                isZip -> Color.parseColor("#4F46E5")
+                isAudit -> Color.parseColor("#B45309")
+                else -> Color.parseColor("#059669")
+            }
+
+            val tvType = TextView(this).apply {
+                text = badgeText
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setTextColor(badgeFg)
+                background = makePillDrawable(fillColor = badgeBg, radiusDp = 8)
+                val lp = LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.WRAP_CONTENT)
+                lp.marginEnd = dp(10)
+                layoutParams = lp
+            }
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val tvName = TextView(this).apply {
+                text = f.name
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            }
+            val tvMeta = TextView(this).apply {
+                text = "${kb} KB  •  ${fmt.format(Date(f.lastModified()))}"
+                textSize = 11f
+                setTextColor(Color.parseColor("#64748B"))
+            }
+            textCol.addView(tvName)
+            textCol.addView(tvMeta)
+
+            row.addView(tvType)
+            row.addView(textCol)
+            containerZipHistory.addView(row)
         }
     }
 
@@ -1001,10 +1178,15 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     override fun onPhaseChanged(phaseLabel: String, progress: Int, detail: String) {
         runOnUiThread {
-            tvPhaseBadge.text = phaseLabel
+            val isDone = progress >= 100 || phaseLabel.contains("HOÀN", ignoreCase = true)
+            updatePhaseBadgeStyle(
+                label = phaseLabel,
+                textColor = if (isDone) Color.parseColor("#059669") else ContextCompat.getColor(this, R.color.primary),
+                bgColor = if (isDone) Color.parseColor("#ECFDF5") else Color.parseColor("#EEF2FF")
+            )
             progressPipeline.progress = progress
             tvLiveStepDetail.text = detail
-            tvHeaderStatus.text = "$phaseLabel • $progress%"
+            tvHeaderStatus.text = "● $phaseLabel • $progress%"
             OrchestratorForegroundService.startOrUpdate(this, "$phaseLabel: $detail", progress)
         }
     }
@@ -1014,7 +1196,9 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         runOnUiThread {
             logBuilder.append("[").append(time).append("] ").append(line).append("\n")
             tvLogConsole.text = logBuilder.toString()
-            scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+            if (activeArchiveSubTab == 2) {
+                scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+            }
         }
     }
 
@@ -1029,7 +1213,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                 append("LỘ TRÌNH TỰ ĐỘNG ($doneCount/${stages.size} giai đoạn)\n")
                 for (st in stages) {
                     val mark = if (st.completed) "✅" else "⬜"
-                    append("$mark GĐ ${st.stageNumber} [${st.phase}]: ${st.title}\n")
+                    append("$mark GĐ ${st.stageNumber} [${st.phaseLabelVi()}]: ${st.title}\n")
                 }
             }.trim()
             tvRoadmapPreview.text = text
@@ -1043,18 +1227,19 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             for (c in cycles) {
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    setBackgroundResource(R.drawable.bg_card)
-                    setPadding(22, 16, 22, 16)
+                    setBackgroundResource(R.drawable.bg_item_row)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
                     val lp = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     )
-                    lp.bottomMargin = 12
+                    lp.bottomMargin = dp(8)
                     layoutParams = lp
                 }
                 val tvTitle = TextView(this).apply {
                     text = "Vòng ${c.cycleNumber}: ${c.goal}  [${c.stage.labelVi}]"
-                    textSize = 13f
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
                     setTextColor(
                         when (c.stage) {
                             CycleStage.COMPLETED -> Color.parseColor("#059669")
@@ -1068,6 +1253,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     val tvSpecs = TextView(this).apply {
                         text = "Phân mảng: " + c.specialistRoles.joinToString("  |  ")
                         textSize = 11f
+                        setPadding(0, dp(3), 0, 0)
                         setTextColor(Color.parseColor("#475569"))
                     }
                     card.addView(tvSpecs)
@@ -1076,6 +1262,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     val tvFile = TextView(this).apply {
                         text = "File phân tích: ${c.attachedFileName}"
                         textSize = 11f
+                        setPadding(0, dp(2), 0, 0)
                         setTextColor(Color.parseColor("#0284C7"))
                     }
                     card.addView(tvFile)
@@ -1084,7 +1271,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     val tvReport = TextView(this).apply {
                         text = c.humanReport
                         textSize = 12f
-                        setPadding(0, 6, 0, 0)
+                        setPadding(0, dp(5), 0, 0)
                         setTextColor(Color.parseColor("#0F172A"))
                     }
                     card.addView(tvReport)
@@ -1110,6 +1297,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     override fun onCompleted(finalReport: String, totalCycles: Int) {
         runOnUiThread {
             renderSavedProjects()
+            renderZipHistory()
             OrchestratorForegroundService.pushAlert(
                 this,
                 "Gemini Flow — Hoàn tất!",
@@ -1121,8 +1309,9 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     override fun onError(message: String) {
         runOnUiThread {
-            tvPhaseBadge.text = "LỖI"
+            updatePhaseBadgeStyle("LỖI", Color.parseColor("#DC2626"), Color.parseColor("#FEF2F2"))
             tvLiveStepDetail.text = message
+            tvHeaderStatus.text = "● Cần chú ý"
             onLog("LỖI: $message")
             OrchestratorForegroundService.pushAlert(this, "Gemini Flow — Cần chú ý", "Vòng lặp gặp sự cố: $message")
             toast(message)
@@ -1161,6 +1350,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webBridge.getWebView(activeWebSlot)?.resumeTimers()
     }
 
     override fun onDestroy() {
