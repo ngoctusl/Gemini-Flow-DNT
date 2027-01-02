@@ -55,7 +55,8 @@ class OrchestratorEngine(
     suspend fun runHubAndSpokeLoop(
         mode: WorkMode,
         masterGoal: String,
-        projectRules: String = ""
+        projectRules: String = "",
+        attachedInputs: List<ProcessedInputFile> = emptyList()
     ) {
         cancelled = false
         val managerSlot = prefs.getManagerSlot()
@@ -82,7 +83,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.24)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.25)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -216,6 +217,26 @@ class OrchestratorEngine(
                 "${managerSlot.shortLabel} đang thiết kế kiến trúc tổng thể & chia nhỏ thành $maxCycles giai đoạn..."
             )
             listener.onLog("=== BƯỚC 0.5: ${managerSlot.shortLabel} LẬP BẢN THIẾT KẾ & LỘ TRÌNH $maxCycles GIAI ĐOẠN ===")
+            val primaryInputFile = attachedInputs.firstOrNull { it.kind == "HAR" }?.storedFile
+                ?: attachedInputs.firstOrNull { it.kind != "IMAGE" }?.storedFile
+                ?: attachedInputs.firstOrNull()?.storedFile
+            val imageInputFile = attachedInputs.firstOrNull { it.kind == "IMAGE" }?.storedFile
+            val zipInputFile = attachedInputs.firstOrNull { it.kind == "ZIP" }?.storedFile
+            if (zipInputFile != null && latestCodeFile == null) {
+                latestCodeFile = zipInputFile
+                latestDiffReport = ZipDiffAnalyzer.analyze(null, zipInputFile, zipInputFile.parentFile ?: File("."), 0)
+                listener.onLog("[FILE ĐẦU VÀO ZIP] Đã nạp ${zipInputFile.name} làm mã nguồn gốc.")
+            }
+            val attachedInputContextBlock = if (attachedInputs.isNotEmpty()) {
+                listener.onLog("[TÀI LIỆU / ẢNH ĐẦU VÀO] Đã nạp ${attachedInputs.size} tệp: ${attachedInputs.joinToString(", ") { it.storedFile.name }}")
+                buildString {
+                    append("\n[TÀI LIỆU / API / ẢNH ĐẦU VÀO DO NGƯỜI DÙNG ĐÍNH KÈM — DÙNG ĐÚNG 100%]\n")
+                    for (inp in attachedInputs) {
+                        append(inp.compactSummary).append("\n\n")
+                    }
+                }.take(1900)
+            } else ""
+
             val webMapContextBlock = if (targetWebMap != null) {
                 "\n[BẢN ĐỒ WEB & API MỤC TIÊU — ĐÃ SOI THỰC TẾ 0-TOKEN]\n${targetWebMap.compactSummary}\n" +
                     "QUY TẮC CỨNG: Dựa đúng vào các phân hệ & API thật ở trên; nếu không có REST API công khai, BẮT BUỘC thiết kế WebView Bridge / DOM Extractor hoặc xuất-nhập file, CẤM đoán mò /api/.\n"
@@ -225,13 +246,14 @@ class OrchestratorEngine(
                 maxCycles = maxCycles,
                 masterGoal = masterGoal,
                 projectRules = projectRules,
-                latestCoderData = (latestCoderData + webMapContextBlock).trim()
+                latestCoderData = (latestCoderData + attachedInputContextBlock + webMapContextBlock).trim()
             )
             val roadmapReply = bridge.sendPromptWithRetry(
                 managerSlot,
                 roadmapPrompt,
                 prefs.stableSeconds,
-                prefs.maxRetries
+                prefs.maxRetries,
+                attachFile = primaryInputFile ?: imageInputFile
             )
             if (cancelled) return
             val parsedPlan = parseMasterRoadmap(roadmapReply, mode, maxCycles, masterGoal)
@@ -469,7 +491,7 @@ class OrchestratorEngine(
                 val fileForSpecialists = if (preferApiAudit && latestDiffReport?.apiAuditFile != null) {
                     latestDiffReport?.apiAuditFile
                 } else {
-                    latestDiffReport?.diffTextFile ?: latestDiffReport?.apiAuditFile ?: latestCodeFile ?: targetWebMap?.mapFile
+                    latestDiffReport?.diffTextFile ?: latestDiffReport?.apiAuditFile ?: latestCodeFile ?: primaryInputFile ?: imageInputFile ?: targetWebMap?.mapFile
                 }
                 val attachedLabel = fileForSpecialists?.name ?: ""
                 cycles[cycles.lastIndex] = cycleCard.copy(
@@ -530,8 +552,9 @@ class OrchestratorEngine(
                     }
                 }
                 val bpHeader = if (architectureBlueprint.isNotBlank()) "[KIẾN TRÚC GỐC ĐÃ CHỐT]\n${architectureBlueprint.take(650)}\n\n" else ""
+                val inputHeader = if (attachedInputContextBlock.isNotBlank() && cycle <= 2) "$attachedInputContextBlock\n" else ""
                 val webHeader = if (targetWebMap != null && cycle <= 2) "[BẢN ĐỒ WEB & API MỤC TIÊU — CẤM ĐOÁN MÒ ENDPOINT]\n${targetWebMap.compactSummary}\n\n" else ""
-                val rulesBlock = bpHeader + webHeader + if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else "" 
+                val rulesBlock = bpHeader + inputHeader + webHeader + if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else "" 
                 val coderInstruction = appendSlotStyleDirective(coderSlot, rulesBlock + rawCoderInstruction)
 
                 // CODER EXECUTES
@@ -544,11 +567,13 @@ class OrchestratorEngine(
                 )
                 listener.onLog("--- ${coderSlot.shortLabel} đang viết code vòng $cycle ---")
 
+                val coderAttach = if (cycle == 1) (imageInputFile ?: primaryInputFile ?: targetWebMap?.mapFile) else null
                 latestCoderData = bridge.sendPromptWithRetry(
                     coderSlot,
                     coderInstruction,
                     prefs.stableSeconds,
                     prefs.maxRetries,
+                    attachFile = coderAttach,
                     allowPromptResend = false
                 )
                 if (cancelled) return

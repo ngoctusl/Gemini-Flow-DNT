@@ -54,7 +54,7 @@
             android:paddingEnd="11dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="v1.0.24"
+            android:text="v1.0.25"
             android:textColor="@color/white"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -317,11 +317,84 @@
                         android:layout_marginTop="6dp"
                         android:background="@drawable/bg_input"
                         android:gravity="top|start"
-                        android:hint="Nhập ý tưởng phần mềm (ghi ngắn gọn cũng được, AI sẽ tự thiết kế, code &amp; tự sửa lỗi từ A–Z)..."
+                        android:hint="Nhập ý tưởng phần mềm (ghi ngắn gọn cũng được, có thể kèm file .har, .zip, ảnh mẫu...)"
                         android:inputType="textMultiLine"
                         android:padding="11dp"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
+
+                    <!-- Gemini-Chat-Style Attachment Bar (File + Image) -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnAttachFile"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:backgroundTint="#EEF2FF"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:paddingStart="11dp"
+                            android:paddingEnd="11dp"
+                            android:text="📎 Thêm file"
+                            android:textAllCaps="false"
+                            android:textColor="#3730A3"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnAttachImage"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="6dp"
+                            android:backgroundTint="#ECFDF5"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:paddingStart="11dp"
+                            android:paddingEnd="11dp"
+                            android:text="🖼️ Thêm ảnh"
+                            android:textAllCaps="false"
+                            android:textColor="#047857"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginStart="6dp"
+                            android:gravity="end"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:text=".har, .zip, .json, ảnh..."
+                            android:textColor="@color/text_muted"
+                            android:textSize="10sp" />
+                    </LinearLayout>
+
+                    <!-- Attached Files & Images Horizontal Chip Strip -->
+                    <HorizontalScrollView
+                        android:id="@+id/scrollAttachedChips"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:scrollbars="none"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:id="@+id/containerAttachedChips"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical" />
+                    </HorizontalScrollView>
 
                     <!-- Compact Cycle Stepper + Collapsible Advanced Options Toggle -->
                     <LinearLayout
@@ -1093,7 +1166,7 @@
                             android:paddingEnd="9dp"
                             android:paddingTop="3dp"
                             android:paddingBottom="3dp"
-                            android:text="v1.0.24"
+                            android:text="v1.0.25"
                             android:textColor="@color/primary"
                             android:textSize="11sp"
                             android:textStyle="bold" />

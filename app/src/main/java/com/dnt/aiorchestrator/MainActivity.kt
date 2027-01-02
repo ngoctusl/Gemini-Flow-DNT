@@ -32,13 +32,17 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.HorizontalScrollView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import com.dnt.aiorchestrator.engine.InputFileProcessor
 import com.dnt.aiorchestrator.engine.OrchestratorEngine
+import com.dnt.aiorchestrator.engine.ProcessedInputFile
 import com.dnt.aiorchestrator.model.AiSlot
 import com.dnt.aiorchestrator.model.CycleStage
 import com.dnt.aiorchestrator.model.LoopCycleCard
@@ -78,6 +82,15 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private var advancedExpanded: Boolean = false
     private var pipelineJob: Job? = null
     private val logBuilder = StringBuilder()
+    private val attachedInputs = ArrayList<ProcessedInputFile>()
+
+    private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) handlePickedAttachment(uri)
+    }
+
+    private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) handlePickedAttachment(uri)
+    }
 
     // Panels & Bottom Tabs
     private lateinit var panelStudio: ScrollView
@@ -98,6 +111,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var tvModeDescription: TextView
     private lateinit var tvRoleAssignmentSummary: TextView
     private lateinit var etMasterGoal: EditText
+    private lateinit var btnAttachFile: Button
+    private lateinit var btnAttachImage: Button
+    private lateinit var scrollAttachedChips: HorizontalScrollView
+    private lateinit var containerAttachedChips: LinearLayout
     private lateinit var etProjectRules: EditText
     private lateinit var tvToggleAdvanced: TextView
     private lateinit var layoutAdvancedOptions: LinearLayout
@@ -204,6 +221,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         tvModeDescription = findViewById(R.id.tvModeDescription)
         tvRoleAssignmentSummary = findViewById(R.id.tvRoleAssignmentSummary)
         etMasterGoal = findViewById(R.id.etMasterGoal)
+        btnAttachFile = findViewById(R.id.btnAttachFile)
+        btnAttachImage = findViewById(R.id.btnAttachImage)
+        scrollAttachedChips = findViewById(R.id.scrollAttachedChips)
+        containerAttachedChips = findViewById(R.id.containerAttachedChips)
         etProjectRules = findViewById(R.id.etProjectRules)
         tvToggleAdvanced = findViewById(R.id.tvToggleAdvanced)
         layoutAdvancedOptions = findViewById(R.id.layoutAdvancedOptions)
@@ -272,6 +293,62 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         cbAutoUpdate = findViewById(R.id.cbAutoUpdate)
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
         btnCheckUpdateNow = findViewById(R.id.btnCheckUpdateNow)
+    }
+
+    private fun handlePickedAttachment(uri: Uri) {
+        toast("Đang xử lý tệp đính kèm...")
+        lifecycleScope.launch {
+            val processed = InputFileProcessor.importFromUri(this@MainActivity, uri, webBridge.getSessionFilesDir())
+            if (processed == null) {
+                toast("Không đọc được tệp này. Hãy thử chọn tệp khác.")
+                return@launch
+            }
+            attachedInputs.removeAll { it.storedFile.name == processed.storedFile.name }
+            attachedInputs.add(processed)
+            renderAttachedInputChips()
+            renderZipHistory()
+            if (processed.kind == "HAR") {
+                toast("Đã lọc sạch Cookie/Token từ file HAR & rút gọn API!")
+            } else {
+                toast("Đã đính kèm: ${processed.displayName}")
+            }
+        }
+    }
+
+    private fun renderAttachedInputChips() {
+        containerAttachedChips.removeAllViews()
+        if (attachedInputs.isEmpty()) {
+            scrollAttachedChips.visibility = View.GONE
+            return
+        }
+        scrollAttachedChips.visibility = View.VISIBLE
+        for (item in attachedInputs) {
+            val (bgColor, fgColor, strokeColor) = when (item.kind) {
+                "HAR" -> Triple(Color.parseColor("#F3E8FF"), Color.parseColor("#6D28D9"), Color.parseColor("#DDD6FE"))
+                "IMAGE" -> Triple(Color.parseColor("#ECFDF5"), Color.parseColor("#047857"), Color.parseColor("#A7F3D0"))
+                else -> Triple(Color.parseColor("#EEF2FF"), Color.parseColor("#3730A3"), Color.parseColor("#C7D2FE"))
+            }
+            val chip = TextView(this).apply {
+                text = "${item.chipLabel}   ✕"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(fgColor)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                background = makePillDrawable(fillColor = bgColor, strokeColor = strokeColor, radiusDp = 14)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.marginEnd = dp(6)
+                layoutParams = lp
+                setOnClickListener {
+                    attachedInputs.remove(item)
+                    renderAttachedInputChips()
+                    toast("Đã gỡ đính kèm: ${item.displayName}")
+                }
+            }
+            containerAttachedChips.addView(chip)
+        }
     }
 
     private fun setAdvancedDrawerExpanded(expanded: Boolean) {
@@ -608,6 +685,21 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             prefs.runFullCycles = isChecked
         }
 
+        btnAttachFile.setOnClickListener {
+            if (attachedInputs.size >= 4) {
+                toast("Tối đa đính kèm 4 file/ảnh cùng lúc. Chạm vào thẻ để gỡ bớt.")
+                return@setOnClickListener
+            }
+            pickFileLauncher.launch(arrayOf("*/*"))
+        }
+        btnAttachImage.setOnClickListener {
+            if (attachedInputs.size >= 4) {
+                toast("Tối đa đính kèm 4 file/ảnh cùng lúc. Chạm vào thẻ để gỡ bớt.")
+                return@setOnClickListener
+            }
+            pickImageLauncher.launch(arrayOf("image/*"))
+        }
+
         btnStartAuto.setOnClickListener { startAutonomousRun() }
         btnStopAuto.setOnClickListener { stopAutonomousRun() }
 
@@ -812,8 +904,9 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         prefs.runFullCycles = cbRunFullCycles.isChecked
         val rules = etProjectRules.text.toString().trim()
         prefs.lastProjectRules = rules
+        val inputsSnapshot = attachedInputs.toList()
         pipelineJob = lifecycleScope.launch {
-            engine.runHubAndSpokeLoop(mode = mode, masterGoal = goal, projectRules = rules)
+            engine.runHubAndSpokeLoop(mode = mode, masterGoal = goal, projectRules = rules, attachedInputs = inputsSnapshot)
             btnStartAuto.isEnabled = true
             btnStopAuto.isEnabled = false
             OrchestratorForegroundService.stop(this@MainActivity)
@@ -977,6 +1070,8 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             val isZip = f.name.endsWith(".zip", ignoreCase = true)
             val isAudit = f.name.startsWith("api_audit", ignoreCase = true)
             val isWebMap = f.name.startsWith("target_web_map", ignoreCase = true)
+            val isHar = f.name.startsWith("har_api_catalog_", ignoreCase = true)
+            val isInput = f.name.startsWith("input_", ignoreCase = true)
 
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1007,21 +1102,27 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             }
 
             val badgeText = when {
-                isZip -> "ZIP"
-                isAudit -> "API"
+                isHar -> "HAR"
                 isWebMap -> "WEB"
+                isAudit -> "API"
+                isZip -> "ZIP"
+                isInput -> "IN"
                 else -> "DIFF"
             }
             val badgeBg = when {
-                isZip -> Color.parseColor("#EEF2FF")
-                isAudit -> Color.parseColor("#FEF3C7")
+                isHar -> Color.parseColor("#F3E8FF")
                 isWebMap -> Color.parseColor("#CCFBF1")
+                isAudit -> Color.parseColor("#FEF3C7")
+                isZip -> Color.parseColor("#EEF2FF")
+                isInput -> Color.parseColor("#E0F2FE")
                 else -> Color.parseColor("#ECFDF5")
             }
             val badgeFg = when {
-                isZip -> Color.parseColor("#4F46E5")
-                isAudit -> Color.parseColor("#B45309")
+                isHar -> Color.parseColor("#6D28D9")
                 isWebMap -> Color.parseColor("#0F766E")
+                isAudit -> Color.parseColor("#B45309")
+                isZip -> Color.parseColor("#4F46E5")
+                isInput -> Color.parseColor("#0369A1")
                 else -> Color.parseColor("#059669")
             }
 
