@@ -82,7 +82,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.22)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.24)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -191,6 +191,24 @@ class OrchestratorEngine(
                 listener.onLog("[PRE-FLIGHT CẢNH BÁO] Chưa có Chuyên gia nào đăng nhập sẵn — sẽ thử tiếp với danh sách mặc định.")
             }
 
+            // ==================== STEP 0.4: 0-TOKEN TARGET WEB & API INSPECTOR ====================
+            var targetWebMap: TargetWebMapResult? = null
+            if (TargetWebInspector.extractUrlsFromPrompt(masterGoal).isNotEmpty()) {
+                listener.onPhaseChanged(
+                    "SOI WEB MỤC TIÊU",
+                    9,
+                    "Đang soi thực tế cấu trúc trang web, phân hệ & endpoint API (0-token)..."
+                )
+                listener.onLog("=== BƯỚC 0.4: SOI THỰC TẾ CẤU TRÚC WEB & API MỤC TIÊU (0-TOKEN) ===")
+                targetWebMap = TargetWebInspector.inspectUrlsInPrompt(masterGoal, bridge.getSessionFilesDir())
+                if (targetWebMap != null) {
+                    listener.onLog("[SOI WEB MỤC TIÊU] Đã tạo ${targetWebMap.mapFile.name} (${targetWebMap.discoveredRouteCount} phân hệ, ${targetWebMap.discoveredApiCount} endpoint API).")
+                    report.append("## 0.4. Bản đồ Web & API Mục tiêu (Soi thực tế 0-token)\n\n")
+                    report.append("```text\n").append(targetWebMap.compactSummary).append("\n```\n\n")
+                    listener.onProjectsUpdated()
+                }
+            }
+
             // ==================== STEP 0.5: MASTER BLUEPRINT & STAGED ROADMAP ====================
             listener.onPhaseChanged(
                 "LẬP LỘ TRÌNH $maxCycles GIAI ĐOẠN",
@@ -198,12 +216,16 @@ class OrchestratorEngine(
                 "${managerSlot.shortLabel} đang thiết kế kiến trúc tổng thể & chia nhỏ thành $maxCycles giai đoạn..."
             )
             listener.onLog("=== BƯỚC 0.5: ${managerSlot.shortLabel} LẬP BẢN THIẾT KẾ & LỘ TRÌNH $maxCycles GIAI ĐOẠN ===")
+            val webMapContextBlock = if (targetWebMap != null) {
+                "\n[BẢN ĐỒ WEB & API MỤC TIÊU — ĐÃ SOI THỰC TẾ 0-TOKEN]\n${targetWebMap.compactSummary}\n" +
+                    "QUY TẮC CỨNG: Dựa đúng vào các phân hệ & API thật ở trên; nếu không có REST API công khai, BẮT BUỘC thiết kế WebView Bridge / DOM Extractor hoặc xuất-nhập file, CẤM đoán mò /api/.\n"
+            } else ""
             val roadmapPrompt = buildMasterRoadmapPrompt(
                 mode = mode,
                 maxCycles = maxCycles,
                 masterGoal = masterGoal,
                 projectRules = projectRules,
-                latestCoderData = latestCoderData
+                latestCoderData = (latestCoderData + webMapContextBlock).trim()
             )
             val roadmapReply = bridge.sendPromptWithRetry(
                 managerSlot,
@@ -447,7 +469,7 @@ class OrchestratorEngine(
                 val fileForSpecialists = if (preferApiAudit && latestDiffReport?.apiAuditFile != null) {
                     latestDiffReport?.apiAuditFile
                 } else {
-                    latestDiffReport?.diffTextFile ?: latestDiffReport?.apiAuditFile ?: latestCodeFile
+                    latestDiffReport?.diffTextFile ?: latestDiffReport?.apiAuditFile ?: latestCodeFile ?: targetWebMap?.mapFile
                 }
                 val attachedLabel = fileForSpecialists?.name ?: ""
                 cycles[cycles.lastIndex] = cycleCard.copy(
@@ -508,7 +530,8 @@ class OrchestratorEngine(
                     }
                 }
                 val bpHeader = if (architectureBlueprint.isNotBlank()) "[KIẾN TRÚC GỐC ĐÃ CHỐT]\n${architectureBlueprint.take(650)}\n\n" else ""
-                val rulesBlock = bpHeader + if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else "" 
+                val webHeader = if (targetWebMap != null && cycle <= 2) "[BẢN ĐỒ WEB & API MỤC TIÊU — CẤM ĐOÁN MÒ ENDPOINT]\n${targetWebMap.compactSummary}\n\n" else ""
+                val rulesBlock = bpHeader + webHeader + if (projectRules.isNotBlank()) "[LUẬT THÉP CỦA DỰ ÁN — TUYỆT ĐỐI TUÂN THỦ]\n${projectRules.trim()}\n\n" else "" 
                 val coderInstruction = appendSlotStyleDirective(coderSlot, rulesBlock + rawCoderInstruction)
 
                 // CODER EXECUTES

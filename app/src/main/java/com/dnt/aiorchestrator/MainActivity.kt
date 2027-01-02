@@ -976,6 +976,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             val kb = (f.length() / 1024).coerceAtLeast(1)
             val isZip = f.name.endsWith(".zip", ignoreCase = true)
             val isAudit = f.name.startsWith("api_audit", ignoreCase = true)
+            val isWebMap = f.name.startsWith("target_web_map", ignoreCase = true)
 
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1008,16 +1009,19 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             val badgeText = when {
                 isZip -> "ZIP"
                 isAudit -> "API"
+                isWebMap -> "WEB"
                 else -> "DIFF"
             }
             val badgeBg = when {
                 isZip -> Color.parseColor("#EEF2FF")
                 isAudit -> Color.parseColor("#FEF3C7")
+                isWebMap -> Color.parseColor("#CCFBF1")
                 else -> Color.parseColor("#ECFDF5")
             }
             val badgeFg = when {
                 isZip -> Color.parseColor("#4F46E5")
                 isAudit -> Color.parseColor("#B45309")
+                isWebMap -> Color.parseColor("#0F766E")
                 else -> Color.parseColor("#059669")
             }
 

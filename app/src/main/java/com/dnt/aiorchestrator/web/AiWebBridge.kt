@@ -55,11 +55,17 @@ class AiWebBridge(
         }
     }
 
+    fun getSessionFilesDir(): File {
+        val dir = File(context.filesDir, "session_files")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
     fun listSessionZipFiles(): List<File> {
         val dir = File(context.filesDir, "session_files")
         if (!dir.exists()) return emptyList()
         return (dir.listFiles() ?: emptyArray())
-            .filter { it.isFile && (it.name.endsWith(".zip", ignoreCase = true) || it.name.startsWith("diff_vong_") || it.name.startsWith("api_audit_vong_")) }
+            .filter { it.isFile && (it.name.endsWith(".zip", ignoreCase = true) || it.name.startsWith("diff_vong_") || it.name.startsWith("api_audit_vong_") || it.name.startsWith("target_web_map")) }
             .sortedByDescending { it.lastModified() }
             .take(20)
     }
