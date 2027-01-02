@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets
  */
 object HandoffJsonPacker {
 
-    const val CODER_JSON_THRESHOLD_CHARS = 2500
+    const val CODER_JSON_THRESHOLD_CHARS = 10000
 
     fun packSpecialistsReport(
         outDir: File,

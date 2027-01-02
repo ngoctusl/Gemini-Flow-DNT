@@ -27,7 +27,9 @@ import com.dnt.aiorchestrator.model.AiSlot
 import com.dnt.aiorchestrator.model.PreferredGeminiModel
 import com.dnt.aiorchestrator.model.PreferredWebMode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
@@ -633,7 +635,7 @@ class AiWebBridge(
     fun stopSlotTimers(slot: AiSlot) {
         activeRunId[slot] = -1L
         val wv = webViews[slot] ?: return
-        val js = "(function(){try{window.__dntRunId=-1;if(window.__dntActiveTimers){for(var i=0;i<window.__dntActiveTimers.length;i++){clearInterval(window.__dntActiveTimers[i]);clearTimeout(window.__dntActiveTimers[i]);}window.__dntActiveTimers=[];}if(window.__dntPollTimer){clearInterval(window.__dntPollTimer);window.__dntPollTimer=null;}if(window.__dntIdleWaitTimer){clearInterval(window.__dntIdleWaitTimer);window.__dntIdleWaitTimer=null;}}catch(e){}})();"
+        val js = "(function(){try{window.__dntRunId=-1;if(window.__dntActiveTimers){for(var i=0;i<window.__dntActiveTimers.length;i++){clearInterval(window.__dntActiveTimers[i]);clearTimeout(window.__dntActiveTimers[i]);}window.__dntActiveTimers=[];}if(window.__dntPollTimer){clearInterval(window.__dntPollTimer);window.__dntPollTimer=null;}if(window.__dntIdleWaitTimer){clearInterval(window.__dntIdleWaitTimer);window.__dntIdleWaitTimer=null;}window.__dntTick=null;}catch(e){}})();"
         mainHandler.post { wv.evaluateJavascript(js, null) }
     }
 
@@ -747,7 +749,7 @@ class AiWebBridge(
 
     private fun isErrorOrEmptyReply(reply: String): Boolean {
         val clean = reply.trim()
-        if (clean.length < 12) return true
+        if (clean.length < 45) return true
         val low = clean.lowercase()
         val errorHints = listOf(
             "something went wrong",
@@ -800,15 +802,104 @@ class AiWebBridge(
         mainHandler.post { wv.evaluateJavascript(js, null) }
     }
 
+    private fun guessMimeTypeForAttach(file: File): String {
+        val name = file.name.lowercase()
+        return when {
+            name.endsWith(".json") -> "application/json"
+            name.endsWith(".txt") || name.endsWith(".log") -> "text/plain"
+            name.endsWith(".md") -> "text/markdown"
+            name.endsWith(".csv") -> "text/csv"
+            name.endsWith(".zip") -> "application/zip"
+            name.endsWith(".png") -> "image/png"
+            name.endsWith(".jpg") || name.endsWith(".jpeg") -> "image/jpeg"
+            name.endsWith(".webp") -> "image/webp"
+            name.endsWith(".pdf") -> "application/pdf"
+            else -> "application/octet-stream"
+        }
+    }
+
     suspend fun attachFileToSlot(slot: AiSlot, file: File): Boolean {
         val wv = webViews[slot] ?: return false
         if (!file.exists()) return false
+        val isImageFile = file.name.endsWith(".png", true) || file.name.endsWith(".jpg", true) || file.name.endsWith(".jpeg", true) || file.name.endsWith(".webp", true)
+        onLog("[FILE] [${slot.shortLabel}] Đang tự đính kèm file '${file.name}' (${(file.length() / 1024).coerceAtLeast(1)} KB)...")
+
+        // Layer 1 (v1.0.35): Direct JS DataTransfer / ClipboardEvent injection for files <= 250 KB (works even on background WebViews without user gesture!)
+        if (file.length() in 1L..256_000L) {
+            val dtDeferred = CompletableDeferred<Boolean>()
+            pendingUploadResult[slot]?.cancel()
+            pendingUploadResult[slot] = dtDeferred
+            try {
+                val b64 = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+                val qB64 = JSONObject.quote(b64)
+                val qName = JSONObject.quote(file.name)
+                val qMime = JSONObject.quote(guessMimeTypeForAttach(file))
+                val dtJs = """
+                    (function() {
+                      try {
+                        var bin = atob($qB64);
+                        var bytes = new Uint8Array(bin.length);
+                        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                        var f = new File([bytes], $qName, { type: $qMime, lastModified: Date.now() });
+                        var dt = new DataTransfer();
+                        dt.items.add(f);
+                        var isImage = $isImageFile;
+                        function pickInput(root) {
+                          var ins = (root || document).querySelectorAll('input[type="file"]');
+                          if (!ins || ins.length === 0) return null;
+                          if (!isImage) {
+                            for (var k = ins.length - 1; k >= 0; k--) {
+                              var acc = (ins[k].getAttribute('accept') || '').toLowerCase();
+                              if (acc.indexOf('image/') === 0 && acc.indexOf('*') < 0 && acc.indexOf('json') < 0 && acc.indexOf('text') < 0) continue;
+                              return ins[k];
+                            }
+                          }
+                          return ins[ins.length - 1];
+                        }
+                        var composer = document.querySelector('input-area-v2, .input-area-container, .input-area, rich-textarea, form');
+                        var inp = (composer ? pickInput(composer) : null) || pickInput(document);
+                        if (inp) {
+                          inp.files = dt.files;
+                          inp.dispatchEvent(new Event('input', { bubbles: true }));
+                          inp.dispatchEvent(new Event('change', { bubbles: true }));
+                          AndroidAiBridge.onStatus('[FILE] Đã bơm file trực tiếp qua DataTransfer -> input[type=file].');
+                          AndroidAiBridge.onJsUploadDone(true);
+                          return;
+                        }
+                        var editor = document.querySelector('rich-textarea .ql-editor, #prompt-textarea, div[contenteditable="true"]');
+                        if (editor) {
+                          var pasteEvt = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+                          editor.dispatchEvent(pasteEvt);
+                          AndroidAiBridge.onStatus('[FILE] Đã bơm file trực tiếp qua ClipboardEvent(paste).');
+                          AndroidAiBridge.onJsUploadDone(true);
+                          return;
+                        }
+                        AndroidAiBridge.onJsUploadDone(false);
+                      } catch (e) {
+                        AndroidAiBridge.onJsUploadDone(false);
+                      }
+                    })();
+                """.trimIndent()
+                mainHandler.post {
+                    try {
+                        wv.onResume()
+                        wv.resumeTimers()
+                        wv.evaluateJavascript(dtJs, null)
+                    } catch (_: Exception) {}
+                }
+                val dtOk = withTimeoutOrNull(1800L) { dtDeferred.await() } ?: false
+                pendingUploadResult.remove(slot)
+                if (dtOk) return true
+            } catch (_: Exception) {
+                pendingUploadResult.remove(slot)
+            }
+        }
+
+        // Layer 2: Native onShowFileChooser fallback
         val deferred = CompletableDeferred<Boolean>()
         pendingUploadFile[slot] = file
         pendingUploadResult[slot]?.cancel()
         pendingUploadResult[slot] = deferred
-        val isImageFile = file.name.endsWith(".png", true) || file.name.endsWith(".jpg", true) || file.name.endsWith(".jpeg", true) || file.name.endsWith(".webp", true)
-        onLog("[FILE] [${slot.shortLabel}] Đang tự đính kèm file '${file.name}' (${file.length() / 1024} KB)...")
         val js = """
             (function() {
               try {
@@ -876,12 +967,18 @@ class AiWebBridge(
               } catch (e) {}
             })();
         """.trimIndent()
-        mainHandler.post { wv.evaluateJavascript(js, null) }
-        val ok = withTimeoutOrNull(4200L) { deferred.await() } ?: false
+        mainHandler.post {
+            try {
+                wv.onResume()
+                wv.resumeTimers()
+                wv.evaluateJavascript(js, null)
+            } catch (_: Exception) {}
+        }
+        val ok = withTimeoutOrNull(2600L) { deferred.await() } ?: false
         pendingUploadResult.remove(slot)
         if (!ok) {
             pendingUploadFile.remove(slot)
-            onLog("[WARN] [${slot.shortLabel}] Không xác nhận được nạp file '${file.name}' (onShowFileChooser không phản hồi sau 4.2s).")
+            onLog("[WARN] [${slot.shortLabel}] Không xác nhận được nạp file '${file.name}' (onShowFileChooser không phản hồi sau 2.6s).")
         }
         return ok
     }
@@ -1000,11 +1097,36 @@ class AiWebBridge(
 
         val jsPayload = buildSendAndWatchJs(prompt, stableSeconds.coerceIn(4, 25) * 1000, (timeoutMs - 10_000L).coerceAtLeast(60_000L), runId)
         mainHandler.post {
-            wv.evaluateJavascript(jsPayload, null)
+            try {
+                wv.onResume()
+                wv.resumeTimers()
+                wv.evaluateJavascript(jsPayload, null)
+            } catch (_: Exception) {}
         }
 
-        val result = withTimeoutOrNull(timeoutMs) {
-            deferred.await()
+        val result = coroutineScope {
+            // Kotlin heartbeat keeps background/invisible WebViews ticking on HyperOS/Android even when screen locks!
+            val heartbeatJob = launch {
+                while (!deferred.isCompleted) {
+                    delay(3500L)
+                    if (!deferred.isCompleted && activeRunId[slot] == runId) {
+                        mainHandler.post {
+                            try {
+                                wv.onResume()
+                                wv.resumeTimers()
+                                wv.evaluateJavascript("if(window.__dntTick){window.__dntTick();}", null)
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+            try {
+                withTimeoutOrNull(timeoutMs) {
+                    deferred.await()
+                }
+            } finally {
+                heartbeatJob.cancel()
+            }
         }
         pendingReplies.remove(slot)
         stopSlotTimers(slot)
@@ -1047,6 +1169,14 @@ class AiWebBridge(
         fun onStatusWithRun(runId: Long, msg: String) {
             if (activeRunId[slot] != runId) return
             onLog("[${slot.shortLabel}] $msg")
+        }
+
+        @JavascriptInterface
+        fun onJsUploadDone(ok: Boolean) {
+            val d = pendingUploadResult[slot]
+            if (d != null && !d.isCompleted) {
+                d.complete(ok)
+            }
         }
 
         @JavascriptInterface
@@ -1126,6 +1256,7 @@ class AiWebBridge(
               try {
                 var myRunId = $runId;
                 window.__dntRunId = myRunId;
+                window.__dntTick = null;
                 if (window.__dntActiveTimers && window.__dntActiveTimers.length) {
                   for (var ti = 0; ti < window.__dntActiveTimers.length; ti++) {
                     clearInterval(window.__dntActiveTimers[ti]);
@@ -1137,6 +1268,7 @@ class AiWebBridge(
                 if (window.__dntIdleWaitTimer) { clearInterval(window.__dntIdleWaitTimer); window.__dntIdleWaitTimer = null; }
                 function isStaleRun() { return window.__dntRunId !== myRunId; }
                 function cleanupMyTimers() {
+                  window.__dntTick = null;
                   if (window.__dntActiveTimers && window.__dntActiveTimers.length) {
                     for (var ci = 0; ci < window.__dntActiveTimers.length; ci++) {
                       clearInterval(window.__dntActiveTimers[ci]);
@@ -1144,6 +1276,8 @@ class AiWebBridge(
                     }
                     window.__dntActiveTimers = [];
                   }
+                  if (window.__dntPollTimer) { clearInterval(window.__dntPollTimer); window.__dntPollTimer = null; }
+                  if (window.__dntIdleWaitTimer) { clearInterval(window.__dntIdleWaitTimer); window.__dntIdleWaitTimer = null; }
                 }
                 var promptText = $escapedPrompt;
                 var stableMs = $stableMs;
@@ -1177,8 +1311,17 @@ class AiWebBridge(
                   return r.width > 0 && r.height > 0 && el.offsetParent !== null;
                 }
 
-                function isStillGenerating() {
-                  // 1. Explicit Stop / Cancel / Square icon buttons (VN + EN + Gemini Neon)
+                function hasFinalResponseActions() {
+                  var responses = document.querySelectorAll('model-response');
+                  if (!responses || responses.length === 0) return false;
+                  var lastResp = responses[responses.length - 1];
+                  var act = lastResp.querySelector(
+                    'message-actions button, button[aria-label*="Copy"], button[aria-label*="Sao chép"], button[aria-label*="Good response"], button[aria-label*="Phản hồi tốt"]'
+                  );
+                  return !!(act && isVisible(act));
+                }
+
+                function findStopButton() {
                   var stopSelectors = [
                     'button[aria-label*="Stop"]',
                     'button[aria-label*="stop"]',
@@ -1198,11 +1341,17 @@ class AiWebBridge(
                   for (var s = 0; s < stopSelectors.length; s++) {
                     var list = document.querySelectorAll(stopSelectors[s]);
                     for (var i = 0; i < list.length; i++) {
-                      if (isVisible(list[i])) return true;
+                      if (isVisible(list[i])) return list[i];
                     }
                   }
+                  return null;
+                }
 
-                  // 2. Active progress spinners / streaming bars on page
+                function isStillGenerating() {
+                  // 1. Explicit visible Stop / Cancel button
+                  if (findStopButton()) return true;
+
+                  // 2. Active visible progress spinners / streaming bars on page
                   var spinners = document.querySelectorAll(
                     'mat-progress-spinner, mat-progress-bar, [role="progressbar"], .loading-indicator, .streaming-indicator'
                   );
@@ -1210,23 +1359,17 @@ class AiWebBridge(
                     if (isVisible(spinners[p])) return true;
                   }
 
-                  // 3. Gemini Neon Agentic "Đang suy nghĩ / Thinking" without final Copy/Like action bar
-                  var responses = document.querySelectorAll('model-response');
-                  if (responses && responses.length > 0) {
-                    var lastResp = responses[responses.length - 1];
-                    var hasFinalActions = !!lastResp.querySelector(
-                      'message-actions button, button[aria-label*="Copy"], button[aria-label*="Sao chép"], button[aria-label*="Good response"], button[aria-label*="Phản hồi tốt"]'
-                    );
-                    if (!hasFinalActions) {
-                      var respText = (lastResp.innerText || '').toLowerCase();
-                      if (
-                        respText.indexOf('đang suy nghĩ') >= 0 ||
-                        respText.indexOf('thinking') >= 0 ||
-                        respText.indexOf('đang kiểm tra') >= 0 ||
-                        respText.indexOf('đang chạy') >= 0 ||
-                        respText.indexOf('đang tìm') >= 0 ||
-                        respText.indexOf('đang phân tích') >= 0
-                      ) {
+                  // 3. Dedicated thinking indicator ONLY when no final action bar & reply is still short (< 120 chars).
+                  // NEVER scan long code/reply body for Vietnamese words like "đang chạy"/"đang phân tích"!
+                  if (!hasFinalResponseActions()) {
+                    var curTxt = getLatestReplyText();
+                    if (curTxt.length < 120) {
+                      var thinkNodes = document.querySelectorAll('[data-test-id="thinking-indicator"], .thinking-indicator');
+                      for (var t = 0; t < thinkNodes.length; t++) {
+                        if (isVisible(thinkNodes[t])) return true;
+                      }
+                      var low = curTxt.toLowerCase();
+                      if (low.indexOf('đang suy nghĩ') >= 0 || low.indexOf('thinking') >= 0) {
                         return true;
                       }
                     }
@@ -1281,17 +1424,98 @@ class AiWebBridge(
                   }
                   return maxC;
                 }
+
+                // State machine driven by BOTH JS timers AND Kotlin 3.5s heartbeat (window.__dntTick)
+                var phase = 'INIT';
+                var baselineText = '';
+                var baselineCount = 0;
+                var activeInput = null;
+                var sendReadyTs = 0;
+                var lastObserved = '';
+                var hasChanged = false;
+                var lastChangeTs = 0;
+                var startTs = 0;
+                var idleStreak = 0;
+                var preIdleCount = 0;
+                var preWaitStart = 0;
+                var preBaselineText = '';
+
+                function doPollTick() {
+                  if (isStaleRun() || phase !== 'POLLING') return;
+                  var current = getLatestReplyText();
+                  var generating = isStillGenerating();
+                  var curCount = getReplyCount();
+                  var elapsedSinceSend = Date.now() - startTs;
+                  var isNewTurn = (curCount > baselineCount) || (elapsedSinceSend >= 3500 && current !== baselineText);
+                  if (current.length > 0 && isNewTurn) {
+                    if (current !== lastObserved || !hasChanged) {
+                      lastObserved = current;
+                      hasChanged = true;
+                      lastChangeTs = Date.now();
+                    }
+                  }
+                  if (generating) {
+                    idleStreak = 0;
+                    lastChangeTs = Date.now();
+                  } else if (hasChanged) {
+                    idleStreak++;
+                  }
+                  var elapsedStable = Date.now() - lastChangeTs;
+                  var hasActions = hasFinalResponseActions();
+                  var requiredStableMs = stableMs;
+                  if (!hasActions) {
+                    requiredStableMs = (lastObserved.length < 220)
+                      ? Math.max(stableMs, 18000)
+                      : Math.max(stableMs, 14000);
+                  }
+                  if (hasChanged && !generating && idleStreak >= 2 && elapsedStable >= requiredStableMs) {
+                    phase = 'DONE';
+                    cleanupMyTimers();
+                    AndroidAiBridge.onStatusWithRun(myRunId, 'Đã nhận xong phản hồi (' + lastObserved.length + ' ký tự).');
+                    AndroidAiBridge.onResponseReadyWithRun(myRunId, lastObserved);
+                  } else if (Date.now() - startTs > maxWaitMs) {
+                    phase = 'DONE';
+                    cleanupMyTimers();
+                    AndroidAiBridge.onStatusWithRun(myRunId, 'Chạm trần chờ (' + Math.round(maxWaitMs / 1000) + 's), đang thu kết quả hiện có.');
+                    AndroidAiBridge.onResponseReadyWithRun(myRunId, lastObserved || '');
+                  }
+                }
+
+                function doSendClick() {
+                  if (isStaleRun() || phase !== 'WAIT_SEND') return;
+                  phase = 'POLLING';
+                  var sendBtn = findSendButton();
+                  if (sendBtn) {
+                    sendBtn.click();
+                    AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + (activeInput ? activeInput.tagName : 'INPUT') + '> & bấm Gửi (baselineReplies=' + baselineCount + ').');
+                  } else if (activeInput) {
+                    activeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+                    AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + activeInput.tagName + '> & gửi bằng Enter (baselineReplies=' + baselineCount + ').');
+                  }
+                  lastObserved = baselineText;
+                  hasChanged = false;
+                  lastChangeTs = Date.now();
+                  startTs = Date.now();
+                  idleStreak = 0;
+
+                  var myPollTimer = setInterval(doPollTick, 1200);
+                  window.__dntPollTimer = myPollTimer;
+                  window.__dntActiveTimers.push(myPollTimer);
+                }
+
                 function injectAndWatch() {
-                  if (isStaleRun()) return;
-                  var baselineText = getLatestReplyText();
-                  var baselineCount = getReplyCount();
+                  if (isStaleRun() || phase === 'DONE') return;
+                  baselineText = getLatestReplyText();
+                  baselineCount = getReplyCount();
                   var input = findInputBox();
                   if (!input) {
+                    phase = 'DONE';
+                    cleanupMyTimers();
                     AndroidAiBridge.onStatusWithRun(myRunId, 'Không tìm thấy ô nhập liệu (kiểm tra lại đăng nhập AI này).');
                     AndroidAiBridge.onResponseReadyWithRun(myRunId, '');
                     return;
                   }
-
+                  activeInput = input;
                   input.focus();
                   if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
                     var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
@@ -1302,91 +1526,55 @@ class AiWebBridge(
                     input.innerText = promptText;
                     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: promptText }));
                   }
-
-                  var mySendTimer = setTimeout(function() {
-                    if (isStaleRun()) return;
-                    var sendBtn = findSendButton();
-                    if (sendBtn) {
-                      sendBtn.click();
-                      AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + input.tagName + '> & bấm Gửi (baselineReplies=' + baselineCount + ').');
-                    } else {
-                      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-                      AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Bơm lệnh vào <' + input.tagName + '> & gửi bằng Enter (baselineReplies=' + baselineCount + ').');
-                    }
-
-                    var lastObserved = baselineText;
-                    var hasChanged = false;
-                    var lastChangeTs = Date.now();
-                    var startTs = Date.now();
-                    var idleStreak = 0;
-
-                    var myPollTimer = setInterval(function() {
-                      if (isStaleRun()) {
-                        clearInterval(myPollTimer);
-                        return;
-                      }
-                      var current = getLatestReplyText();
-                      var generating = isStillGenerating();
-                      var curCount = getReplyCount();
-                      var elapsedSinceSend = Date.now() - startTs;
-                      var isNewTurn = (curCount > baselineCount) || (elapsedSinceSend >= 3500 && current !== baselineText);
-                      if (current.length > 0 && isNewTurn) {
-                        if (current !== lastObserved || !hasChanged) {
-                          lastObserved = current;
-                          hasChanged = true;
-                          lastChangeTs = Date.now();
-                        }
-                      }
-                      if (generating) {
-                        idleStreak = 0;
-                        lastChangeTs = Date.now();
-                      } else if (hasChanged) {
-                        idleStreak++;
-                      }
-                      var elapsedStable = Date.now() - lastChangeTs;
-                      if (hasChanged && !generating && idleStreak >= 2 && elapsedStable >= stableMs) {
-                        clearInterval(myPollTimer);
-                        cleanupMyTimers();
-                        AndroidAiBridge.onStatusWithRun(myRunId, 'Đã nhận xong phản hồi (' + lastObserved.length + ' ký tự).');
-                        AndroidAiBridge.onResponseReadyWithRun(myRunId, lastObserved);
-                      } else if (Date.now() - startTs > maxWaitMs) {
-                        clearInterval(myPollTimer);
-                        cleanupMyTimers();
-                        AndroidAiBridge.onStatusWithRun(myRunId, 'Chạm trần chờ (' + Math.round(maxWaitMs / 1000) + 's), đang thu kết quả hiện có.');
-                        AndroidAiBridge.onResponseReadyWithRun(myRunId, lastObserved || '');
-                      }
-                    }, 1200);
-                    window.__dntPollTimer = myPollTimer;
-                    window.__dntActiveTimers.push(myPollTimer);
-                  }, 700);
+                  phase = 'WAIT_SEND';
+                  sendReadyTs = Date.now() + 650;
+                  var mySendTimer = setTimeout(doSendClick, 700);
                   window.__dntActiveTimers.push(mySendTimer);
                 }
 
-                // Pre-send lock: NEVER stack a new prompt while AI is still generating/thinking!
+                function doPreWaitTick() {
+                  if (isStaleRun() || phase !== 'PRE_WAIT') return;
+                  var curPreText = getLatestReplyText();
+                  if (!isStillGenerating()) {
+                    preIdleCount++;
+                    if (preIdleCount >= 2) {
+                      if (window.__dntIdleWaitTimer) { clearInterval(window.__dntIdleWaitTimer); window.__dntIdleWaitTimer = null; }
+                      AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] AI đã rảnh sau ' + Math.round((Date.now() - preWaitStart) / 1000) + 's chờ — bắt đầu bơm lệnh mới.');
+                      injectAndWatch();
+                    }
+                  } else {
+                    preIdleCount = 0;
+                    var waitedMs = Date.now() - preWaitStart;
+                    // Cap stuck pre-wait to 45s (if reply unchanged) or 120s max, so a stuck DOM indicator never locks out a slot for 600s!
+                    if ((waitedMs >= 45000 && curPreText === preBaselineText) || waitedMs >= 120000) {
+                      if (window.__dntIdleWaitTimer) { clearInterval(window.__dntIdleWaitTimer); window.__dntIdleWaitTimer = null; }
+                      var stopBtn = findStopButton();
+                      if (stopBtn) { try { stopBtn.click(); } catch (e) {} }
+                      AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] Quá trần chờ rảnh (' + Math.round(waitedMs / 1000) + 's) — tự giải phóng khóa & bơm lệnh mới.');
+                      injectAndWatch();
+                    }
+                  }
+                }
+
+                window.__dntTick = function() {
+                  if (isStaleRun() || phase === 'DONE') return;
+                  if (phase === 'PRE_WAIT') {
+                    doPreWaitTick();
+                  } else if (phase === 'WAIT_SEND' && Date.now() >= sendReadyTs) {
+                    doSendClick();
+                  } else if (phase === 'POLLING') {
+                    doPollTick();
+                  }
+                };
+
+                // Pre-send lock: avoid stacking a new prompt while AI is genuinely streaming
                 if (isStillGenerating()) {
-                  AndroidAiBridge.onStatusWithRun(myRunId, 'AI đang chạy dở lệnh trước (Đang suy nghĩ) — tạm giữ lệnh mới, chờ xong hẳn mới gửi...');
-                  var preIdleCount = 0;
-                  var preWaitStart = Date.now();
-                  var myIdleTimer = setInterval(function() {
-                    if (isStaleRun()) {
-                      clearInterval(myIdleTimer);
-                      return;
-                    }
-                    if (!isStillGenerating()) {
-                      preIdleCount++;
-                      if (preIdleCount >= 2) {
-                        clearInterval(myIdleTimer);
-                        AndroidAiBridge.onStatusWithRun(myRunId, '[DOM] AI đã rảnh sau ' + Math.round((Date.now() - preWaitStart) / 1000) + 's chờ — bắt đầu bơm lệnh mới.');
-                        injectAndWatch();
-                      }
-                    } else {
-                      preIdleCount = 0;
-                      if (Date.now() - preWaitStart > 300000) {
-                        clearInterval(myIdleTimer);
-                        injectAndWatch();
-                      }
-                    }
-                  }, 2000);
+                  phase = 'PRE_WAIT';
+                  preIdleCount = 0;
+                  preWaitStart = Date.now();
+                  preBaselineText = getLatestReplyText();
+                  AndroidAiBridge.onStatusWithRun(myRunId, 'AI đang chạy dở lệnh trước — tạm giữ lệnh mới tối đa 45s, chờ xong mới gửi...');
+                  var myIdleTimer = setInterval(doPreWaitTick, 2000);
                   window.__dntIdleWaitTimer = myIdleTimer;
                   window.__dntActiveTimers.push(myIdleTimer);
                 } else {

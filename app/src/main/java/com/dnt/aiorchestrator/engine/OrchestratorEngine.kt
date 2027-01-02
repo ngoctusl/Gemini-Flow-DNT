@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,7 +84,7 @@ class OrchestratorEngine(
         var trackCursor = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.34)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.35)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -1173,16 +1174,38 @@ Hãy tóm tắt ngắn gọn, rõ ràng hiện trạng DỰ ÁN ĐANG LÀM DỞ 
         val jobs = activeAssignments.map { assign ->
             val job = async {
                 val startMs = System.currentTimeMillis()
-                val fileToSend = if (assign.attachLatestFile && fileForSpecialists != null && fileForSpecialists.exists()) {
+                val candidateFile = if (assign.attachLatestFile && fileForSpecialists != null && fileForSpecialists.exists()) {
                     fileForSpecialists
                 } else {
                     null
                 }
+                val isSmallTextFile = candidateFile != null &&
+                    candidateFile.length() in 1L..8_192L &&
+                    (candidateFile.name.endsWith(".txt", true) ||
+                        candidateFile.name.endsWith(".md", true) ||
+                        candidateFile.name.endsWith(".json", true) ||
+                        candidateFile.name.endsWith(".log", true) ||
+                        candidateFile.name.endsWith(".csv", true))
+                val fileToSend = if (isSmallTextFile) null else candidateFile
+                val inlineFileBlock = if (isSmallTextFile && candidateFile != null) {
+                    try {
+                        val content = candidateFile.readText(StandardCharsets.UTF_8).trim().take(3500)
+                        if (content.isNotBlank()) "\n\n### NỘI DUNG TỆP PHÂN TÍCH (${candidateFile.name})\n$content" else ""
+                    } catch (_: Exception) {
+                        ""
+                    }
+                } else {
+                    ""
+                }
                 listener.onLog(
                     "  -> Gửi ${assign.slot.shortLabel} [${assign.domainRole}]" +
-                        if (fileToSend != null) " + file ${fileToSend.name}" else " (tải nhẹ)"
+                        when {
+                            fileToSend != null -> " + file ${fileToSend.name}"
+                            inlineFileBlock.isNotBlank() && candidateFile != null -> " + nhúng trực tiếp ${candidateFile.name}"
+                            else -> " (tải nhẹ)"
+                        }
                 )
-                val styledPrompt = appendSlotStyleDirective(assign.slot, assign.prompt)
+                val styledPrompt = appendSlotStyleDirective(assign.slot, assign.prompt + inlineFileBlock)
                 val reply = bridge.sendPromptWithRetry(
                     assign.slot,
                     styledPrompt,
