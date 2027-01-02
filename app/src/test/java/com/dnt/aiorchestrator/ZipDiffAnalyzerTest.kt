@@ -64,7 +64,7 @@ class ZipDiffAnalyzerTest {
             createZip(
                 zipV2,
                 mapOf(
-                    "src/Core.kt" to "package demo\nfun broken() {\n  val x = 1\n"
+                    "src/Core.kt" to "package demo\nfun broken() {\n  if (true) {\n    val x = 1\n"
                 )
             )
 

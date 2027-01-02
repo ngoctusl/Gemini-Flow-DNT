@@ -20,8 +20,8 @@ android {
         applicationId = "com.dnt.aiorchestrator"
         minSdk = 24
         targetSdk = 34
-        versionCode = 39
-        versionName = "1.0.38"
+        versionCode = 40
+        versionName = "1.0.39"
     }
 
     signingConfigs {
@@ -58,6 +58,12 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            it.testLogging {
+                events("passed", "skipped", "failed")
+                showStandardStreams = true
+            }
+        }
     }
 
     compileOptions {
