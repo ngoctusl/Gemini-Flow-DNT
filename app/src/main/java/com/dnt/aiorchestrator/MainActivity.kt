@@ -1,7 +1,11 @@
 package com.dnt.aiorchestrator
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.content.Intent
 import android.os.Environment
 import android.provider.MediaStore
@@ -97,7 +101,6 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
     private lateinit var containerCycleCards: LinearLayout
 
     // WebViews Hub
-    private lateinit var tvMultiProfileStatus: TextView
     private lateinit var containerSlotButtons: LinearLayout
     private lateinit var frameWebViewPool: FrameLayout
     private lateinit var spinnerProvider: Spinner
@@ -141,7 +144,6 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         updateManager = AppUpdateManager(this)
 
         bindViews()
-        updateMultiProfileStatusBanner()
         setupWebViewPool()
         setupProviderSpinner()
         setupRoleSpinners()
@@ -199,7 +201,6 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         tvLiveStepDetail = findViewById(R.id.tvLiveStepDetail)
         containerCycleCards = findViewById(R.id.containerCycleCards)
 
-        tvMultiProfileStatus = findViewById(R.id.tvMultiProfileStatus)
         containerSlotButtons = findViewById(R.id.containerSlotButtons)
         frameWebViewPool = findViewById(R.id.frameWebViewPool)
         spinnerProvider = findViewById(R.id.spinnerProvider)
@@ -225,19 +226,6 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         cbAutoUpdate = findViewById(R.id.cbAutoUpdate)
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
         btnCheckUpdateNow = findViewById(R.id.btnCheckUpdateNow)
-    }
-
-    private fun updateMultiProfileStatusBanner() {
-        val supported = webBridge.isMultiProfileSupported()
-        if (supported) {
-            tvMultiProfileStatus.text = "Multi-Profile: BẬT — Mỗi TK 1 kho Cookie riêng (đăng nhập 3–5 tài khoản Gemini khác nhau)"
-            tvMultiProfileStatus.setBackgroundColor(Color.parseColor("#ECFDF5"))
-            tvMultiProfileStatus.setTextColor(Color.parseColor("#065F46"))
-        } else {
-            tvMultiProfileStatus.text = "WebView cũ chưa hỗ trợ Multi-Profile — Dùng preset Gemini /u/0, /u/1, /u/2 để tách tài khoản"
-            tvMultiProfileStatus.setBackgroundColor(Color.parseColor("#FFFBEB"))
-            tvMultiProfileStatus.setTextColor(Color.parseColor("#92400E"))
-        }
     }
 
     private fun setupWebViewPool() {
@@ -266,6 +254,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
             val isSelected = slot == activeWebSlot
             val btn = Button(this).apply {
                 text = prefs.getRoleDisplayName(slot)
+                isAllCaps = false
                 textSize = 11f
                 setPadding(22, 4, 22, 4)
                 minWidth = 0
@@ -286,6 +275,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         if (prefs.activeSlotCount < AiSlot.entries.size) {
             val addBtn = Button(this).apply {
                 text = "+ Thêm Chuyên gia"
+                isAllCaps = false
                 textSize = 11f
                 setPadding(22, 4, 22, 4)
                 minWidth = 0
@@ -428,10 +418,10 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         val activeBg = ContextCompat.getColor(this, R.color.primary)
         val idleBg = Color.parseColor("#E2E8F0")
 
-        btnModeNew.setBackgroundColor(if (isNew) activeBg else idleBg)
+        btnModeNew.backgroundTintList = ColorStateList.valueOf(if (isNew) activeBg else idleBg)
         btnModeNew.setTextColor(if (isNew) Color.WHITE else Color.parseColor("#334155"))
 
-        btnModeContinue.setBackgroundColor(if (!isNew) activeBg else idleBg)
+        btnModeContinue.backgroundTintList = ColorStateList.valueOf(if (!isNew) activeBg else idleBg)
         btnModeContinue.setTextColor(if (!isNew) Color.WHITE else Color.parseColor("#334155"))
 
         val mgr = prefs.getManagerSlot().shortLabel
@@ -439,11 +429,11 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         if (isNew) {
             tvModeDescription.text =
                 "• Tự mở New Chat sạch & áp chế độ mặc định trên cả ${prefs.activeSlotCount} tài khoản.\n" +
-                    "• $mgr tự quyết định gọi mấy con Chuyên gia tùy độ khó từng vòng → tổng hợp giao $coder → lặp đến khi xong."
+                    "• $mgr chia việc song song cho đội Chuyên gia → tổng hợp giao $coder → lặp đến khi xong."
         } else {
             tvModeDescription.text =
-                "• Giữ nguyên đoạn chat dự án đang dở trên $coder (mở sẵn trong tab 'Các AI').\n" +
-                    "• App tự hỏi $coder tóm tắt dự án → đẩy sang $mgr (New Chat) chọn Chuyên gia phù hợp → tổng hợp cho $coder làm tiếp."
+                "• Giữ nguyên link chat cũ đang mở trên TẤT CẢ các AI có sẵn (chỉ mở mới ở ô trống).\n" +
+                    "• Tự hỏi $coder tóm tắt hiện trạng → $mgr điều phối đội Chuyên gia → tổng hợp giao $coder làm tiếp liền mạch."
         }
         val curVer = updateManager.getCurrentVersionName()
         findViewById<TextView>(R.id.tvVersionBadge).text = "v$curVer"
@@ -493,6 +483,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         btnStartAuto.setOnClickListener { startAutonomousRun() }
         btnStopAuto.setOnClickListener { stopAutonomousRun() }
 
+        findViewById<Button>(R.id.btnCopyLogs).setOnClickListener { copyDiagnosticLogsToClipboard() }
         findViewById<Button>(R.id.btnExportReport).setOnClickListener { exportAndShareReport() }
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
             logBuilder.clear()
@@ -631,6 +622,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         val tabs = listOf(tabStudio, tabWebViews, tabLogs, tabSettings)
         tabs.forEachIndexed { idx, btn ->
             btn.setTextColor(if (idx == index) primaryColor else mutedColor)
+            btn.setTypeface(null, if (idx == index) Typeface.BOLD else Typeface.NORMAL)
         }
     }
 
@@ -864,21 +856,56 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
         }
     }
 
-    private fun exportAndShareReport() {
-        val text = engine.getLastReport().ifBlank { logBuilder.toString() }
-        if (text.isBlank()) {
-            toast("Chưa có báo cáo hoặc nhật ký để chia sẻ.")
-            return
+    private suspend fun buildDiagnosticLogText(): String {
+        val activeSlots = prefs.getActiveSlots()
+        val liveUrls = webBridge.getCurrentUrlsMap(activeSlots)
+        val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        return buildString {
+            append("=== GEMINI FLOW - DNT DIAGNOSTIC LOG (v${updateManager.getCurrentVersionName()}) ===\n")
+            append("Thời gian: $nowStr\n")
+            append("Chế độ: ${if (prefs.workMode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN"}\n")
+            append("Đội hình (${activeSlots.size} TK): Manager=${prefs.getManagerSlot().shortLabel}, Coder=${prefs.getCoderSlot().shortLabel}, Chuyên gia=${prefs.getSpecialistSlots().joinToString(",") { it.shortLabel }}\n")
+            append("Multi-Profile WebView: ${if (webBridge.isMultiProfileSupported()) "BẬT" else "KHÔNG HỖ TRỢ"}\n")
+            append("--- TRẠNG THÁI TỪNG AI ---\n")
+            for (s in activeSlots) {
+                val cfg = prefs.getSlotConfig(s)
+                val curUrl = liveUrls[s.name] ?: cfg.url
+                append("- ${s.shortLabel}: Model=${cfg.geminiModel.labelVi} | Mode=${cfg.webMode.labelVi} | URL=$curUrl\n")
+            }
+            append("\n--- NHẬT KÝ HỆ THỐNG ---\n")
+            append(logBuilder.toString().ifBlank { "(Chưa có nhật ký chạy)" })
         }
+    }
+
+    private fun copyDiagnosticLogsToClipboard() {
+        lifecycleScope.launch {
+            val diag = buildDiagnosticLogText()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Gemini Flow Diagnostic Log", diag))
+            toast("Đã chép toàn bộ Log chẩn đoán! Dán trực tiếp để gửi kiểm tra.")
+        }
+    }
+
+    private fun exportAndShareReport() {
         lifecycleScope.launch {
             try {
+                val diag = buildDiagnosticLogText()
+                val report = engine.getLastReport()
+                val combined = buildString {
+                    if (report.isNotBlank()) {
+                        append(report).append("\n\n---\n\n")
+                    }
+                    append("## Nhật ký chẩn đoán kỹ thuật\n\n```text\n")
+                    append(diag)
+                    append("\n```\n")
+                }
                 val outFile = withContext(Dispatchers.IO) {
                     val root = getExternalFilesDir(null) ?: cacheDir
                     val dir = File(root, "exports")
                     if (!dir.exists()) dir.mkdirs()
                     val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                    val f = File(dir, "AI_Orchestrator_Report_${ts}.md")
-                    f.writeText(text, StandardCharsets.UTF_8)
+                    val f = File(dir, "Gemini_Flow_Report_${ts}.md")
+                    f.writeText(combined, StandardCharsets.UTF_8)
                     f
                 }
                 val uri = FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", outFile)
@@ -887,7 +914,7 @@ class MainActivity : AppCompatActivity(), OrchestratorEngine.EngineListener {
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                startActivity(Intent.createChooser(intent, "Chia sẻ báo cáo Đa-AI"))
+                startActivity(Intent.createChooser(intent, "Chia sẻ báo cáo & Log Đa-AI"))
             } catch (e: Exception) {
                 toast("Lỗi xuất báo cáo: ${e.message}")
             }

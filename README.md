@@ -1,10 +1,8 @@
-# Gemini Flow - DNT (v1.0.13)
+# Gemini Flow - DNT (v1.0.14)
 
-Ứng dụng Android (Kotlin Native) điều phối tự động **3–5 tài khoản AI web độc lập** (tách Cookie bằng `androidx.webkit` Multi-Profile) theo kiến trúc **Tài khoản Tổng hợp tự chọn số AI → Chuyên gia song song → Tổng hợp giao Lập trình → Lặp đến khi hoàn tất**.
+Ứng dụng Android (Kotlin Native) điều phối tự động **3–5 tài khoản AI web độc lập** (tách Cookie bằng `androidx.webkit` Multi-Profile) theo kiến trúc **Tài khoản Tổng hợp → Đội Chuyên gia song song → Tổng hợp giao Lập trình → Soi Diff & Kiểm tra cú pháp tĩnh → Lặp đến khi hoàn tất**.
 
-## Điểm mới ở v1.0.4
-1. **Con Tổng hợp tự quyết định số con Chuyên gia cần gọi theo từng vòng:** Việc nhỏ có thể giao thẳng TK Lập trình (0 chuyên gia) hoặc chỉ gọi 1 chuyên gia để tiết kiệm lượt; việc thiết kế lớn tự động huy động 2–3 chuyên gia chạy song song.
-2. **Cấu hình mặc định riêng cho từng tài khoản (`TK 1`–`TK 5`) trong Cài đặt:**
-   - **Kiểu làm việc / Phong cách:** Giao nhiệm vụ (checklist), Chat phân tích sâu, Chuyên Code sạch, Thiết kế UI Neon / Dark, Thiết kế UI Tối giản 1 tay.
-   - **Chế độ Model / Công cụ web ưu tiên:** Mặc định, Nhanh (Flash), Suy luận sâu (Pro/Thinking), hoặc Canvas/Code.
-   - **URL / Link Gem riêng & Chỉ dẫn mặc định riêng:** Giữ nguyên link Gem khi mở chat mới và tự báo thế mạnh từng con cho Con Tổng hợp biết để chia việc chuẩn xác.
+## Điểm mới ở v1.0.14
+1. **Giữ nguyên mạch chat cũ cho cả 5 AI (chế độ Dự án CÓ SẴN):** Tự nhận diện các tài khoản đang mở link hội thoại cũ (`/app/<id>`, `/gem/...`, `/c/...`, `/chat/...`) để giữ nguyên mạch làm việc liền mạch, chỉ mở New Chat cho các ô đang trống; không tự reset ngữ cảnh Chuyên gia khi đang chạy tiếp dự án cũ.
+2. **Nút Chép Log chẩn đoán 1 chạm & Gói full Log vào báo cáo `.md`:** Sao chép đầy đủ phiên bản app, đội hình, model/chế độ/URL từng AI và toàn bộ nhật ký chạy có mốc giờ để gửi kiểm tra lỗi tức thì.
+3. **Thiết kế lại toàn bộ giao diện hiện đại, gọn mắt:** Thanh tiêu đề chuyển sắc Indigo, thẻ bo góc 16dp, ô nhập liệu bo tròn, nút chuyển chế độ dạng thanh trượt pill, bỏ chữ IN HOA chật chội, tối ưu thao tác 1 tay.

@@ -81,6 +81,25 @@ class AiWebBridge(
         return withTimeoutOrNull(2500L) { deferred.await() } ?: emptyMap()
     }
 
+    suspend fun getCurrentUrl(slot: AiSlot): String {
+        val deferred = CompletableDeferred<String>()
+        mainHandler.post {
+            deferred.complete(webViews[slot]?.url?.trim().orEmpty())
+        }
+        return withTimeoutOrNull(2000L) { deferred.await() }.orEmpty()
+    }
+
+    suspend fun isOnExistingChatUrl(slot: AiSlot): Boolean {
+        val u = getCurrentUrl(slot)
+        if (u.isBlank() || u == "about:blank") return false
+        val low = u.lowercase()
+        return Regex("gemini\\.google\\.com/(?:u/\\d+/)?app/[a-z0-9_-]{4,}").containsMatchIn(low) ||
+            low.contains("gemini.google.com/gem/") ||
+            low.contains("chatgpt.com/c/") ||
+            low.contains("claude.ai/chat/") ||
+            low.contains("deepseek.com/a/chat/s/")
+    }
+
     suspend fun tryCaptureLatestFileFromReply(slot: AiSlot): File? {
         val wv = webViews[slot] ?: return latestCapturedFile
         val beforeTs = latestCapturedFile?.lastModified() ?: 0L

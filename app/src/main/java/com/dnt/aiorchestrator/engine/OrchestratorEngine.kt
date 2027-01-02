@@ -67,7 +67,7 @@ class OrchestratorEngine(
         var consecutiveRepeats = 0
         val report = StringBuilder()
 
-        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.13)\n\n")
+        report.append("# Báo cáo Điều phối Gemini Flow - DNT (v1.0.14)\n\n")
         report.append("- **Chế độ:** ").append(if (mode == WorkMode.NEW_PROJECT) "Dự án MỚI" else "Dự án CÓ SẴN").append("\n")
         report.append("- **TK Tổng hợp (Manager):** ").append(managerSlot.shortLabel).append("\n")
         report.append("- **TK Chuyên Lập trình (Coder):** ").append(coderSlot.shortLabel).append("\n")
@@ -99,23 +99,30 @@ class OrchestratorEngine(
                 if (cancelled) return
             } else {
                 listener.onPhaseChanged(
-                    "TÓM TẮT DỰ ÁN CŨ",
+                    "GIỮ MẠCH DỰ ÁN CŨ",
                     8,
-                    "Giữ nguyên chat ${coderSlot.shortLabel} (TK Code), tự hỏi hiện trạng & mở New Chat cho các TK còn lại..."
+                    "Giữ nguyên link chat cũ trên các AI đang mở (chỉ mở mới ô trống) & hỏi ${coderSlot.shortLabel} tóm tắt..."
                 )
-                listener.onLog("=== DỰ ÁN CÓ SẴN: HỎI ${coderSlot.shortLabel} TÓM TẮT & MỞ NEW CHAT CÁC TK KHÁC ===")
+                listener.onLog("=== DỰ ÁN CÓ SẴN: GIỮ LINK CHAT CŨ CÁC AI ĐANG MỞ & HỎI ${coderSlot.shortLabel} TÓM TẮT ===")
                 coroutineScope {
                     val otherSlots = prefs.getActiveSlots().filter { it != coderSlot }
-                    val resetJobs = otherSlots.map { slot ->
+                    val prepJobs = otherSlots.map { slot ->
                         val cfg = prefs.getSlotConfig(slot)
-                        async { bridge.openFreshNewChat(slot, cfg.url, cfg.geminiModel, cfg.webMode) }
+                        async {
+                            if (bridge.isOnExistingChatUrl(slot)) {
+                                listener.onLog("[${slot.shortLabel}] Giữ nguyên luồng chat cũ đang mở để liền mạch.")
+                                bridge.applyPreferredModelAndMode(slot, cfg.geminiModel, cfg.webMode)
+                            } else {
+                                bridge.openFreshNewChat(slot, cfg.url, cfg.geminiModel, cfg.webMode)
+                            }
+                        }
                     }
                     val summaryJob = async {
                         val coderCfg = prefs.getSlotConfig(coderSlot)
                         bridge.applyPreferredModelAndMode(coderSlot, coderCfg.geminiModel, coderCfg.webMode)
                         bridge.sendPromptWithRetry(coderSlot, buildAutoSummaryPrompt(), prefs.stableSeconds, prefs.maxRetries)
                     }
-                    resetJobs.awaitAll()
+                    prepJobs.awaitAll()
                     latestCoderData = summaryJob.await()
                 }
                 if (cancelled) return
@@ -137,7 +144,7 @@ class OrchestratorEngine(
                 val baseProgress = 12 + (((cycle - 1) * 84) / maxCycles)
 
                 // Smart Context Reset: refresh Specialist chats every 3 rounds to prevent context bloat
-                if (cycle > 1 && (cycle - 1) % 3 == 0 && specialists.isNotEmpty()) {
+                if (mode == WorkMode.NEW_PROJECT && cycle > 1 && (cycle - 1) % 3 == 0 && specialists.isNotEmpty()) {
                     listener.onPhaseChanged(
                         "VÒNG $cycle: LÀM MỚI CHUYÊN GIA",
                         baseProgress,
